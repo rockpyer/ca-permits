@@ -1,5 +1,6 @@
-import { PanelLeftClose, PanelLeftOpen, RotateCcw } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { PanelLeftClose, PanelLeftOpen, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, type ReactNode } from 'react';
+import { FilterChips, filterChips } from './FilterChips';
 import { defaultFilters, facetOptions, toggleListValue, type FacetKey } from '../lib/filters';
 import { MultiSelect } from './MultiSelect';
 import {
@@ -28,6 +29,8 @@ type Props = {
   onOperatorViewChange: (view: OperatorView) => void;
   /** Active query shown in the collapsed mobile bar. */
   summary?: string;
+  /** Matching permits, shown on the mobile sheet's apply button. */
+  resultCount?: number;
 };
 
 export function FilterRail({
@@ -40,8 +43,20 @@ export function FilterRail({
   operatorColor,
   operatorView,
   onOperatorViewChange,
-  summary
+  summary,
+  resultCount
 }: Props) {
+  // Below lg the expanded rail is a full-screen sheet; keep the page behind it from scrolling.
+  useEffect(() => {
+    if (collapsed || !window.matchMedia('(max-width: 1023px)').matches) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [collapsed]);
+  const activeCount = filterChips(filters, dateBounds).length;
+
   const facet = (key: FacetKey, label: string, colorFor?: (value: string) => string | undefined) => (
     <MultiSelect
       label={label}
@@ -54,11 +69,16 @@ export function FilterRail({
 
   return (
     <aside
-      className={`sticky top-0 z-40 flex min-h-0 flex-col border-b border-line bg-ink lg:static lg:h-full lg:border-b-0 lg:border-r lg:p-2.5 ${
-        collapsed ? 'px-3 py-1.5' : 'p-2.5'
+      className={`flex min-h-0 flex-col border-line bg-ink lg:static lg:z-auto lg:h-full lg:border-b-0 lg:border-r lg:p-2.5 ${
+        collapsed ? 'sticky top-0 z-40 border-b px-3 py-1.5' : 'fixed inset-0 z-[70]'
       }`}
+      aria-label="Filters"
     >
-      <div className={`flex items-center justify-between gap-2 ${collapsed ? 'lg:mb-2' : 'mb-2'}`}>
+      <div
+        className={`flex items-center justify-between gap-2 ${
+          collapsed ? 'lg:mb-2' : 'border-b border-line px-3 py-2.5 lg:mb-2 lg:border-b-0 lg:p-0'
+        }`}
+      >
         {!collapsed && (
           <div>
             <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-50">Filters</h2>
@@ -68,17 +88,20 @@ export function FilterRail({
         {collapsed && (
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-baseline gap-2 text-left lg:hidden"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left lg:hidden"
             onClick={() => onCollapsedChange(false)}
-            aria-label="Expand filters"
+            aria-label="Open filters"
           >
-            <h2 className="shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-50">Filters</h2>
+            <SlidersHorizontal size={14} className="shrink-0 text-slate-300" aria-hidden="true" />
+            <h2 className="shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-50">
+              Filters{activeCount ? ` (${activeCount})` : ''}
+            </h2>
             <span className="truncate text-xs text-slate-400">{summary}</span>
           </button>
         )}
         <div className={`flex shrink-0 gap-2 ${collapsed ? 'lg:flex-col' : ''}`}>
           <button
-            className={`icon-button ${collapsed ? 'h-8 w-8 lg:h-9 lg:w-9' : ''}`}
+            className={`icon-button ${collapsed ? 'hidden h-8 w-8 lg:inline-flex lg:h-9 lg:w-9' : ''}`}
             title="Reset filters"
             onClick={() => onChange(defaultFilters(dateBounds))}
             type="button"
@@ -86,17 +109,25 @@ export function FilterRail({
             <RotateCcw size={16} />
           </button>
           <button
-            className={`icon-button border-slate-500 bg-panel/80 ${collapsed ? 'h-8 w-8 lg:h-9 lg:w-9' : ''}`}
-            title={collapsed ? 'Expand filters' : 'Collapse filters'}
+            className={`icon-button border-slate-500 bg-panel/80 ${collapsed ? 'hidden h-8 w-8 lg:inline-flex lg:h-9 lg:w-9' : ''}`}
+            title={collapsed ? 'Expand filters' : 'Close filters'}
             onClick={() => onCollapsedChange(!collapsed)}
             type="button"
           >
-            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            {collapsed ? (
+              <PanelLeftOpen size={16} />
+            ) : (
+              <>
+                <X size={16} className="lg:hidden" />
+                <PanelLeftClose size={16} className="hidden lg:block" />
+              </>
+            )}
           </button>
         </div>
       </div>
 
-      {!collapsed && <div className="max-h-[68vh] space-y-2 overflow-y-auto pr-1 lg:max-h-none">
+      {!collapsed && <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 lg:p-0 lg:pr-1">
+        <FilterChips filters={filters} dateBounds={dateBounds} onChange={onChange} className="pb-1 lg:hidden" />
         <FilterSection title="Work Activity" defaultOpen>
           <FilterGroup
             options={WORK_ACTIVITY_GROUPS.map((item) => item.key)}
@@ -163,6 +194,16 @@ export function FilterRail({
 
         <NewsletterSignup />
       </div>}
+      {!collapsed && (
+        <div className="flex gap-2 border-t border-line bg-ink p-3 lg:hidden">
+          <button className="button secondary-button h-10 px-3" type="button" onClick={() => onChange(defaultFilters(dateBounds))}>
+            Clear
+          </button>
+          <button className="button h-10 flex-1" type="button" onClick={() => onCollapsedChange(true)}>
+            {resultCount == null ? 'Show results' : `Show ${resultCount.toLocaleString()} ${resultCount === 1 ? 'permit' : 'permits'}`}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

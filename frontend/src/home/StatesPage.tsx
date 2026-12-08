@@ -84,7 +84,6 @@ export function useStatesSummary() {
 
 export function StatesPage() {
   const { summaries, loaded } = useStatesSummary();
-  const [emailList, setEmailList] = useState<Code>('ca');
   useEffect(() => {
     document.title = 'WellerTracker – Oil and gas well activity by state';
   }, []);
@@ -174,23 +173,7 @@ export function StatesPage() {
             </p>
           </div>
           <section id="weekly-emails" className="scroll-mt-4" aria-label="Weekly emails">
-            <div className="mb-2 flex items-center gap-1" role="tablist" aria-label="Choose a state">
-              {STATES.map((state) => (
-                <button
-                  key={state.code}
-                  type="button"
-                  role="tab"
-                  aria-selected={emailList === state.code}
-                  onClick={() => setEmailList(state.code)}
-                  className={`border px-2.5 py-1 text-xs font-semibold transition ${
-                    emailList === state.code ? 'border-slate-50 bg-slate-50 text-panel' : 'border-line text-slate-400 hover:border-accent hover:text-accent'
-                  }`}
-                >
-                  {state.name}
-                </button>
-              ))}
-            </div>
-            <NewsletterSignup key={emailList} list={emailList} />
+            <NewsletterSignup list={null} />
           </section>
         </div>
       </main>

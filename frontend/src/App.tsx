@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Loader2, Mail } from 'lucide-react';
 import { DetailDrawer } from './components/DetailDrawer';
+import { FilterChips } from './components/FilterChips';
 import { FilterRail } from './components/FilterRail';
 import { PermitTable } from './components/PermitTable';
 import { CategoryStackPanel, RankingPanels } from './components/RankingPanels';
@@ -168,6 +169,7 @@ export function App() {
           operatorView={operatorView}
           onOperatorViewChange={setOperatorView}
           summary={activeQuerySummary(filters, dateBounds)}
+          resultCount={filteredRows.length}
         />
         <main id="activity-content" className="min-h-0 bg-ink lg:overflow-y-auto" aria-label="California permit activity explorer">
           <header className="border-b border-line bg-ink/95 px-3 py-2.5 sm:px-5 sm:py-4">
@@ -228,9 +230,11 @@ export function App() {
                   <QuickViews rows={rows} filters={filters} dateBounds={dateBounds} onChange={setFilters} />
                 </ActivitySummaryStrip>
               </section>
-              <div className="hidden lg:block">
-                <ActiveQuery filters={filters} dateBounds={dateBounds} />
-              </div>
+              <FilterChips filters={filters} dateBounds={dateBounds} onChange={setFilters} count={filteredRows.length} className="px-0.5" />
+              {!filteredRows.length && rows.length > 0 && (
+                <EmptyResults onClear={() => setFilters(defaultFilters(dateBounds))} />
+              )}
+              {filteredRows.length > 0 && (<>
               <PermitMomentumPanel rows={filteredRows} workActivities={filters.workActivities} />
               <section className="grid grid-cols-1 gap-3 xl:grid-cols-2" aria-label="Permit activity map and well types">
                 <Suspense fallback={<div className="h-[340px] border border-line bg-panel sm:h-[430px] xl:h-[460px]" aria-label="Loading map" />}>
@@ -246,8 +250,9 @@ export function App() {
                 <RankingPanels rows={filteredRows} operatorColor={operatorColor} operatorView={operatorView} />
               </section>
               <section aria-label="Permit records">
-                <PermitTable rows={filteredRows} selected={selected} onSelect={setSelected} />
+                <PermitTable rows={filteredRows} selected={selected} onSelect={setSelected} onClearFilters={() => setFilters(defaultFilters(dateBounds))} />
               </section>
+              </>)}
               {/* /drilling and /prod still route; their links are hidden for now. */}
               <SiteFooter
                 status={`${filteredRows.length.toLocaleString()} filtered permits from ${rows.length.toLocaleString()} loaded rows`}
@@ -299,22 +304,17 @@ function activeQuerySummary(filters: Filters, dateBounds: DateBounds) {
   return [work, ...extras, range].join(' · ');
 }
 
-function ActiveQuery({ filters, dateBounds }: { filters: Filters; dateBounds: DateBounds }) {
-  const { work, type, operator, field, range } = activeQueryParts(filters, dateBounds);
-
+function EmptyResults({ onClear }: { onClear: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 px-0.5 py-0 text-xs text-slate-400">
-      <span className="font-semibold uppercase tracking-wide text-slate-500">Active Query</span>
-      <span className="text-slate-300">{work}</span>
-      <span className="text-slate-600">/</span>
-      <span>{type}</span>
-      <span className="text-slate-600">/</span>
-      <span>{operator}</span>
-      <span className="text-slate-600">/</span>
-      <span>{field}</span>
-      <span className="text-slate-600">/</span>
-      <span>{range}</span>
-    </div>
+    <section className="border border-line bg-panel px-4 py-8 text-center" aria-label="No matching permits">
+      <h2 className="text-sm font-semibold text-slate-100">No permits match these filters</h2>
+      <p className="mx-auto mt-1 max-w-md text-sm text-slate-400">
+        Remove a filter above or widen the date range. Charts, the map, and the records table come back once something matches.
+      </p>
+      <button type="button" className="button mt-4 h-8 px-3 text-xs" onClick={onClear}>
+        Clear filters
+      </button>
+    </section>
   );
 }
 
