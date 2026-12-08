@@ -1,6 +1,6 @@
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
-import { ChevronDown, ChevronUp, Download } from 'lucide-react';
-import { useState } from 'react';
+import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type VisibilityState } from '@tanstack/react-table';
+import { ChevronDown, ChevronUp, Columns3, Download } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   functionalTypeGroup,
   functionalTypeLabel,
@@ -18,7 +18,27 @@ type Props = {
   rows: PermitActivity[];
   selected: PermitActivity | null;
   onSelect: (row: PermitActivity) => void;
+  onClearFilters?: () => void;
 };
+
+const COLUMN_STORAGE_KEY = 'permit-table-columns';
+// Phones start with the columns that fit; desktop starts with everything. A reader's own choice is saved.
+const MOBILE_HIDDEN: VisibilityState = { activity_detail: false, functional_type: false, source_type: false, field_name: false };
+
+function initialVisibility(): VisibilityState {
+  if (typeof window === 'undefined') return {};
+  try {
+    const saved = window.localStorage.getItem(COLUMN_STORAGE_KEY);
+    if (saved) return JSON.parse(saved) as VisibilityState;
+  } catch {
+    // Storage blocked or bad JSON: fall back to the default.
+  }
+  return defaultVisibility();
+}
+
+function defaultVisibility(): VisibilityState {
+  return typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches ? { ...MOBILE_HIDDEN } : {};
+}
 
 const columns: ColumnDef<PermitActivity>[] = [
   {
@@ -72,9 +92,34 @@ const columns: ColumnDef<PermitActivity>[] = [
   }
 ];
 
-export function PermitTable({ rows, selected, onSelect }: Props) {
+export function PermitTable({ rows, selected, onSelect, onClearFilters }: Props) {
   const [expanded, setExpanded] = useState(false);
-  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel() });
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(initialVisibility);
+  const table = useReactTable({
+    data: rows,
+    columns,
+    state: { columnVisibility },
+    onColumnVisibilityChange: (updater) => {
+      setColumnVisibility((current) => {
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        try {
+          window.localStorage.setItem(COLUMN_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Not saved; the choice still applies for this visit.
+        }
+        return next;
+      });
+    },
+    getCoreRowModel: getCoreRowModel()
+  });
+  const resetColumns = () => {
+    try {
+      window.localStorage.removeItem(COLUMN_STORAGE_KEY);
+    } catch {
+      // Ignore.
+    }
+    setColumnVisibility(defaultVisibility());
+  };
 
   return (
     <div className="border border-line bg-panel">
@@ -86,6 +131,7 @@ export function PermitTable({ rows, selected, onSelect }: Props) {
           </p>
         </div>
         <div className="flex gap-2">
+          <ColumnPicker table={table} onReset={resetColumns} />
           <button className="button secondary-button h-8 px-2 text-xs" type="button" onClick={() => exportCsv(rows)}>
             <Download size={14} />
             CSV
@@ -127,8 +173,83 @@ export function PermitTable({ rows, selected, onSelect }: Props) {
             ))}
           </tbody>
         </table>
-        {!rows.length && <div className="p-6 text-sm text-slate-400">No permits match the current filters.</div>}
+        {!rows.length && (
+          <div className="flex flex-wrap items-center gap-3 p-6 text-sm text-slate-400">
+            <span>No permits match the current filters.</span>
+            {onClearFilters && (
+              <button type="button" className="font-semibold text-accent hover:underline" onClick={onClearFilters}>
+                Clear filters
+              </button>
+            )}
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+type PermitTableInstance = ReturnType<typeof useReactTable<PermitActivity>>;
+
+function ColumnPicker({ table, onReset }: { table: PermitTableInstance; onReset: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const columnsList = table.getAllLeafColumns();
+  const shown = columnsList.filter((column) => column.getIsVisible()).length;
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        className="button secondary-button h-8 px-2 text-xs"
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Columns3 size={14} />
+        Columns
+      </button>
+      {open && (
+        <div className="absolute right-0 z-20 mt-1 w-56 border border-line bg-ink p-2 text-xs shadow-lg" role="group" aria-label="Visible columns">
+          <div className="mb-1.5 flex items-center justify-between px-1 text-slate-500">
+            <span>
+              Showing {shown} of {columnsList.length}
+            </span>
+            <button type="button" className="font-semibold text-accent hover:underline" onClick={onReset}>
+              Reset
+            </button>
+          </div>
+          {columnsList.map((column) => {
+            const visible = column.getIsVisible();
+            // Keep at least one column on screen.
+            const locked = visible && shown === 1;
+            return (
+              <label key={column.id} className={`flex items-center gap-2 px-1 py-1 text-slate-200 ${locked ? 'opacity-60' : 'cursor-pointer hover:bg-panel'}`}>
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-accent"
+                  checked={visible}
+                  disabled={locked}
+                  onChange={column.getToggleVisibilityHandler()}
+                />
+                {String(column.columnDef.header)}
+              </label>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
