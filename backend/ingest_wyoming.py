@@ -35,7 +35,7 @@ import os
 import re
 import sys
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Callable, Iterable
 
 import requests
@@ -528,7 +528,9 @@ def run_mode(last_full: str | None, today: str, full_every_days: int) -> str:
         return "delta"
     if last_full:
         return "full" if (date.fromisoformat(today) - date.fromisoformat(last_full)).days >= full_every_days else "delta"
-    return ingest_mode(RUNS_FILE, "wogcc_data_explorer", full_every_days)
+    # Measure from `today`, not the wall clock, so the caller's date decides (tests pin it).
+    now = datetime.combine(date.fromisoformat(today), datetime.now(timezone.utc).timetz())
+    return ingest_mode(RUNS_FILE, "wogcc_data_explorer", full_every_days, now=now)
 
 
 def changed_keys(current: dict[str, str], previous: dict[str, str], full: bool) -> list[str]:
