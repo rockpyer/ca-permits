@@ -61,9 +61,9 @@ function permit(overrides: Partial<CoPermit> = {}): CoPermit {
 }
 
 describe('Colorado permit lifecycle', () => {
-  it('classifies undrilled, drilling, drilled, expired and existing wellbores', () => {
+  it('classifies undrilled, spudded, drilled, expired and existing wellbores', () => {
     expect(lifecycle(permit(), AS_OF)).toBe('not_spudded');
-    expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('drilling');
+    expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('spudded');
     expect(lifecycle(permit({ well_status: 'PR', spud_date: '2026-09-10' }), AS_OF)).toBe('drilled');
     expect(lifecycle(permit({ well_status: 'EP' }), AS_OF)).toBe('expired');
     expect(lifecycle(permit({ permit_expiration_date: '2026-11-01' }), AS_OF)).toBe('expired');
@@ -71,9 +71,19 @@ describe('Colorado permit lifecycle', () => {
     expect(lifecycle(permit({ in_wells_layer: false, undrilled_permit: false }), AS_OF)).toBe('unmatched');
   });
 
+  it('counts wells suspended before planned depth as spudded, not drilled', () => {
+    expect(lifecycle(permit({ well_status: 'SO', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('spudded');
+  });
+
+  it('keeps a well with a future spud date under not spudded', () => {
+    expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-11-09', undrilled_permit: false }), AS_OF)).toBe('not_spudded');
+    expect(lifecycle(permit({ well_status: 'DG', spud_date: AS_OF, undrilled_permit: false }), AS_OF)).toBe('spudded');
+  });
+
   it('counts days to spud only forward from approval', () => {
-    expect(approvalToSpudDays(permit({ spud_date: '2026-09-11' }))).toBe(10);
-    expect(approvalToSpudDays(permit({ spud_date: '2026-08-01' }))).toBeNull();
+    expect(approvalToSpudDays(permit({ spud_date: '2026-09-11' }), AS_OF)).toBe(10);
+    expect(approvalToSpudDays(permit({ spud_date: '2026-08-01' }), AS_OF)).toBeNull();
+    expect(approvalToSpudDays(permit({ spud_date: '2026-11-09' }), AS_OF)).toBeNull();
   });
 });
 
@@ -112,7 +122,7 @@ describe('Colorado summaries', () => {
     const weeks = weeklyByLifecycle(rows, AS_OF, '2026-09-01', '2026-09-20');
     expect(weeks.map((week) => week.week)).toEqual(['2026-08-31', '2026-09-07', '2026-09-14']);
     expect(weeks[1].not_spudded).toBe(0);
-    expect(weeks[0].drilling).toBe(1);
+    expect(weeks[0].spudded).toBe(1);
   });
 
   it('folds small categories into Other, listed last', () => {

@@ -68,7 +68,7 @@ export function summarize(rows: CoPermit[], asOf: string): CoSummary {
   rows.forEach((row) => {
     const stage = lifecycle(row, asOf);
     byLifecycle[stage] += 1;
-    const lag = approvalToSpudDays(row);
+    const lag = approvalToSpudDays(row, asOf);
     if (lag !== null && stage !== 'existing_wellbore') lags.push(lag);
     const left = daysBetween(asOf, row.permit_expiration_date);
     if (stage === 'not_spudded' && left !== null && left >= 0 && left <= 90) expiringWithin90 += 1;

@@ -70,9 +70,9 @@ Status groups (`src/co/lifecycle.ts`), from the wells layer:
 
 | Group | Rule |
 |---|---|
-| Not spudded | No spud date; status AP (or no status) and expiration not passed |
-| Drilling | Status DG, or a spud date with no later status |
-| Drilled | Status WO, PR, SI, TA, IJ, AC, SO |
+| Not spudded | No spud date, or a spud date after the check date (a filed notice); expiration not passed |
+| Spudded | Status DG or SO, or a spud date with no later status. Not a count of wells drilling now |
+| Drilled | Status WO, PR, SI, TA, IJ, AC |
 | Existing wellbore | Spud date before this approval (recompletes, re-permits) |
 | Expired or abandoned | Status EP, AL, PA, DA, or expiration date passed without a spud |
 | No well record | Not yet in either layer (new approvals lag a day or two) |
@@ -82,7 +82,7 @@ First run, 2026-11-06: 202 permits approved 2026-08-10 to 2026-11-05; 199 matche
 ### Open items for review
 
 1. **Expiration rules.** Approval-to-expiration ranges from 127 to 1,271 days in the first run. The expiration looks tied to the Form 2A / OGDP approval rather than a fixed Form 2 term. Confirm the rule (ECMC Rule 303 and the OGDP order), and decide how long expired permits stay visible.
-2. **Status code labels** in `WELL_STATUS_LABELS` are working definitions; check them against the COGIS glossary.
+2. **Status code labels**: checked 2026-12-31 against ECMC's [dashboard definitions](https://ecmc.colorado.gov/data-dashboard) and [code list](https://cogcc.state.co.us/documents/about/COGIS_Help/Status_Codes.pdf). DG is "well has spud but is not reported as completed". SO is "drilling/construction ceases before reaching planned depth".
 3. **Parent-company table** (`src/co/operators.ts`): Chevron (Noble, PDC), Occidental (Kerr-McGee, Anadarko), SM Energy (Civitas, Crestone Peak, Extraction, Bonanza Creek, HighPoint). Bison IV, TEP, Verdad, Dunamis and the rest are their own parents for now.
 4. **Name casing.** ECMC's list title-cases names ("Tep", "Qb", "Kp"). Fix with a lookup or use the wells layer's upper-case names.
 5. **Not yet shared with California:** URL filter persistence, the operator color system, field boundaries, rig counts, OGDP pipeline, directional lines, About page, email digest.
