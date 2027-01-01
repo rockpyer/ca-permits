@@ -28,6 +28,7 @@ import { loadCoData, locationUrl, scoutCardUrl } from './data';
 import { LIFECYCLE_COLORS, LIFECYCLE_LABELS, LIFECYCLES, approvalToSpudDays, isPlannedSpud, lifecycle, wellStatusLabel } from './lifecycle';
 import { NAMED_PARENT_COLORS, PARENT_MEMBERS, operatorDisplayName, operatorFor, type OperatorView } from './operators';
 import {
+  activePads,
   applyCoFilters,
   categoryByLifecycle,
   countBy,
@@ -38,6 +39,7 @@ import {
   filterUndrilled,
   formationOf,
   inventoryByApprovalQuarter,
+  latestPerWell,
   monthlyActivity,
   monthsBetween,
   operatorScorecard,
@@ -50,7 +52,6 @@ import type { CoFilters, CoMeta, CoPermit, CoSpud, CoUndrilled, RigWeek } from '
 
 const StateMap = lazy(() => import('../state/StateMap').then((module) => ({ default: module.StateMap })));
 const STAGES: Stage[] = LIFECYCLES.map((key) => ({ key, label: LIFECYCLE_LABELS[key], color: LIFECYCLE_COLORS[key] }));
-const SPUDDED_NOTE = 'Spudded means drilling started and no report of reaching planned depth yet. It is not a count of wells drilling now.';
 const LABEL_COLORS = Object.fromEntries(STAGES.map((stage) => [stage.label, stage.color]));
 // Colorado's state line, for the initial map view.
 const COLORADO_BOUNDS: [[number, number], [number, number]] = [
@@ -94,7 +95,14 @@ export function CoApp() {
   const months = monthsBetween(filters.startDate, filters.endDate);
   const scorecard = useMemo(() => operatorScorecard(filtered, filteredSpuds, filteredUndrilled, view, months), [filtered, filteredSpuds, filteredUndrilled, view, months]);
   const operatorNames = useMemo(() => [...spuds, ...undrilled].map((row) => operatorFor(row.operator_name, view)), [spuds, undrilled, view]);
-  const points = useMemo(() => mapPoints(filtered, asOf), [filtered, asOf]);
+  // Status charts and the map count each well once; approval counts keep every permit.
+  const wells = useMemo(() => latestPerWell(filtered), [filtered]);
+  const points = useMemo(() => mapPoints(wells, asOf), [wells, asOf]);
+  // Leave out statuses that no loaded permit has.
+  const stages = useMemo(() => {
+    const present = new Set<string>(rows.map((row) => lifecycle(row, asOf)));
+    return STAGES.filter((stage) => present.has(stage.key));
+  }, [rows, asOf]);
   const historyStart = meta?.historyStart || meta?.dateBounds.minDate || '';
   // Chart titles carry the period they cover: the filter dates, or the check date for today's inventory.
   const period = dateRange(filters.startDate, filters.endDate);
@@ -131,7 +139,7 @@ export function CoApp() {
         }
         bars={[
           { key: 'approvals', label: 'Approved permits', color: WORK_COLORS.existing },
-          { key: 'spuds', label: 'Spuds', color: LIFECYCLE_COLORS.spudded }
+          { key: 'spuds', label: 'Spuds', color: LIFECYCLE_COLORS.recent_spud }
         ]}
         data={(period) =>
           period === 'week'
@@ -144,22 +152,22 @@ export function CoApp() {
       <section className="grid grid-cols-1 gap-3 xl:grid-cols-2" aria-label="Map and operators">
         <Suspense fallback={<div className="h-[400px] border border-line bg-panel sm:h-[490px]" aria-label="Loading map" />}>
           <StateMap
-            title={`Approved permit locations by status${during}`}
-            subtitle={`Surface locations of permits approved in the period, colored by status${current}.`}
+            title={`Permitted well locations by status${during}`}
+            subtitle={`Surface locations of wells permitted in the period, colored by status${current}.`}
             ariaLabel="Map of approved Colorado permits"
             bounds={COLORADO_BOUNDS}
             points={points}
-            legend={STAGES}
+            legend={stages}
             legendFilter={byStatus}
             selectedKey={selected?.source_key ?? null}
             onSelect={(key) => setSelected(filtered.find((row) => row.source_key === key) ?? null)}
           />
         </Suspense>
         <CategoryPanel
-          title={`Approved permits by ${view === 'parent' ? 'parent company' : 'operator'} and status${during}`}
-          subtitle={`${SPUDDED_NOTE} ${view === 'parent' ? 'Operators roll up to their current parent (draft table, see notes).' : 'ECMC operator of record.'}`}
-          data={categoryByLifecycle(filtered, asOf, (row) => operatorFor(row.operator_name, view), 10)}
-          stages={STAGES}
+          title={`Permitted wells by ${view === 'parent' ? 'parent company' : 'operator'} and status${during}`}
+          subtitle={`Each well counts once. ${view === 'parent' ? 'Operators roll up to their current parent (draft table, see notes).' : 'ECMC operator of record.'}`}
+          data={categoryByLifecycle(wells, asOf, (row) => operatorFor(row.operator_name, view), 10)}
+          stages={stages}
           nameColor={(name) => NAMED_PARENT_COLORS[name]}
           stageFilter={byStatus}
           nameFilter={byOperator}
@@ -182,25 +190,25 @@ export function CoApp() {
       <ScorecardPanel rows={scorecard} view={view} months={months} period={period} />
       <section className="grid grid-cols-1 gap-3 xl:grid-cols-2" aria-label="Counties and formations">
         <CategoryPanel
-          title={`Approved permits by county and status${during}`}
-          data={categoryByLifecycle(filtered, asOf, (row) => row.county || 'Unknown', 8)}
-          stages={STAGES}
+          title={`Permitted wells by county and status${during}`}
+          data={categoryByLifecycle(wells, asOf, (row) => row.county || 'Unknown', 8)}
+          stages={stages}
           stageFilter={byStatus}
           nameFilter={chartFilter(filters, setFilters, 'counties')}
         />
         <CategoryPanel
-          title={`Approved permits by objective formation and status${during}`}
-          data={categoryByLifecycle(filtered, asOf, formationOf, 8)}
-          stages={STAGES}
+          title={`Permitted wells by objective formation and status${during}`}
+          data={categoryByLifecycle(wells, asOf, formationOf, 8)}
+          stages={stages}
           stageFilter={byStatus}
           nameFilter={chartFilter(filters, setFilters, 'formations')}
         />
       </section>
       <StackedColumnsPanel
         title={`Weekly approved Form 2 permits by current status${during}`}
-        subtitle="Weeks start Monday. Status is today's, so older weeks show more spuds."
+        subtitle="Weeks start Monday. Status is today's, so older weeks show more drilled wells. Counts every approval."
         data={weeklyByLifecycle(filtered, asOf, filters.startDate, filters.endDate)}
-        stages={STAGES}
+        stages={stages}
         stageFilter={byStatus}
         xKey="week"
         xFormat={shortDate}
@@ -309,15 +317,16 @@ function PipelineStrip({
   const rigs = rigWeeks?.filter((week) => typeof week.colorado === 'number') ?? [];
   const latestRig = rigs[rigs.length - 1];
   const pastExpiration = undrilled.filter((row) => row.permit_expiration_date && row.permit_expiration_date < asOf).length;
+  const pads = activePads(spuds, asOf);
   const since = historyStart ? shortDate(historyStart) : 'the history start';
   return (
     <SummaryTiles
       label="Permit and drilling summary"
       period={period}
       tiles={[
-        ['Approved permits', summary.total.toLocaleString(), `${summary.newWells} New Well, ${summary.recompletes} Recomplete`],
+        ['Approved permits', summary.total.toLocaleString(), `${summary.wells.toLocaleString()} wells; some were approved more than once`],
         ['Spuds', spuds.length.toLocaleString(), `Statewide in the date range; ${matched} on permits approved since ${since}`],
-        ['Colorado rigs', latestRig ? String(latestRig.colorado) : '–', latestRig ? `As of week of ${shortDate(latestRig.date)} (Baker Hughes)` : 'Rig count unavailable'],
+        ['Colorado rigs', latestRig ? String(latestRig.colorado) : '–', `${latestRig ? `As of week of ${shortDate(latestRig.date)} (Baker Hughes)` : 'Rig count unavailable'}${pads === null ? '' : `; ${pads} pads had a spud in the last 30 days`}`],
         ['Undrilled inventory', undrilled.length.toLocaleString(), pastExpiration ? `As of ${shortDate(asOf)}, any approval date; ${pastExpiration} past expiration` : `As of ${shortDate(asOf)}, any approval date`],
         ['Expiring within 90 days', expiringWithin(undrilled, asOf, 90).toLocaleString(), `Undrilled permits, as of ${shortDate(asOf)}`],
         ['Median days to spud', summary.medianDaysToSpud === null ? '–' : String(summary.medianDaysToSpud), `Permits approved since ${since}`]
@@ -453,7 +462,7 @@ function CoDrawer({ row, asOf, onClose }: { row: CoPermit; asOf: string; onClose
         ['ECMC status', wellStatusLabel(row.well_status)],
         ['Status date', row.well_status_date],
         [isPlannedSpud(row, asOf) ? 'Planned spud' : 'Spud', row.spud_date],
-        ['Days approval to spud', lag ?? null],
+        ['Days first approval to spud', lag ?? null],
         ['Measured depth', row.max_md?.toLocaleString()],
         ['True vertical depth', row.max_tvd?.toLocaleString()],
         ['Current operator', row.current_operator]
@@ -485,13 +494,19 @@ function Notes({ meta }: { meta: CoMeta | null }) {
             rigs for Colorado.
           </p>
           <p>
-            &ldquo;Spudded&rdquo; is not a count of wells drilling now. ECMC codes a well &ldquo;Drilling&rdquo; (DG) from the spud until the operator{' '}
-            <ExternalAnchor href="https://ecmc.colorado.gov/data-dashboard">reports it drilled or completed</ExternalAnchor>, often two to three months later. Operators also
-            spud a whole pad within days, then drill the wells one at a time. The group includes wells suspended before planned depth (SO). For rigs working now, use the
-            Baker Hughes count.
+            &ldquo;{LIFECYCLE_LABELS.recent_spud}&rdquo; is the closest the state data comes to wells drilling now. It can still exceed the rig count, because one rig
+            often spuds several wells on a pad within days.
           </p>
-          <p>A spud date later than the day ECMC was checked is a filed notice. Those permits stay under &ldquo;Not spudded&rdquo;.</p>
-          <p>&ldquo;Existing wellbore&rdquo; means the well was spudded before this approval, as with recompletes and re-permits. These are left out of days-to-spud.</p>
+          <p>
+            &ldquo;{LIFECYCLE_LABELS.awaiting_report}&rdquo; wells were spudded earlier and have no report of being drilled. ECMC{' '}
+            <ExternalAnchor href="https://ecmc.colorado.gov/data-dashboard">keeps these coded &ldquo;Drilling&rdquo; (DG)</ExternalAnchor> until the operator files, often two
+            to three months later. Wells suspended before planned depth (SO) are included.
+          </p>
+          <p>
+            A spud date after the day ECMC was checked, or on a well ECMC still lists as permitted, is a notice. Those wells stay under &ldquo;Not spudded&rdquo; and out of
+            the spud counts.
+          </p>
+          <p>&ldquo;Existing wellbore&rdquo; means the well was spudded more than 90 days before its first approval here, as with recompletes and sidetracks.</p>
         </div>
         <div className="space-y-2">
           <p>Draft parent-company table:</p>

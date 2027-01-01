@@ -70,12 +70,17 @@ Status groups (`src/co/lifecycle.ts`), from the wells layer:
 
 | Group | Rule |
 |---|---|
-| Not spudded | No spud date, or a spud date after the check date (a filed notice); expiration not passed |
-| Spudded | Status DG or SO, or a spud date with no later status. Not a count of wells drilling now |
+| Not spudded | No spud date, or one that is only a notice (after the check date, or status still AP); expiration not passed |
+| Spudded in last 14 days | Status DG or SO, spudded in the 14 days ending on the check date |
+| Awaiting completion report | Status DG or SO, spudded earlier |
 | Drilled | Status WO, PR, SI, TA, IJ, AC |
-| Existing wellbore | Spud date before this approval (recompletes, re-permits) |
+| Existing wellbore | Spudded more than 90 days before the well's first loaded approval |
 | Expired or abandoned | Status EP, AL, PA, DA, or expiration date passed without a spud |
 | No well record | Not yet in either layer (new approvals lag a day or two) |
+
+Status charts and the map count each well once, on its newest approval. Approval counts keep every permit.
+
+Why 14 days: compared with the weekly Baker Hughes count through 2026 (median 12 rigs), the median 14-day window held 28 spudded wells and the 30-day window 58. Pads with a spud in the last 30 days followed the rig count best of the windows tried (7 to 45 days): median 10, mean weekly gap 2.9.
 
 First run, 2026-11-06: 202 permits approved 2026-08-10 to 2026-11-05; 199 matched to wells; 150 not spudded, 36 spudded after approval (median 41 days).
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { lifecycle, approvalToSpudDays } from './lifecycle';
+import { lifecycle, approvalToSpudDays, withFirstApproval } from './lifecycle';
 import { operatorDisplayName, parentCompany } from './operators';
 import {
+  activePads,
   applyCoFilters,
   categoryByLifecycle,
   defaultCoFilters,
@@ -10,6 +11,7 @@ import {
   filterSpuds,
   filterUndrilled,
   inventoryByApprovalQuarter,
+  latestPerWell,
   monthlyActivity,
   monthsBetween,
   operatorScorecard,
@@ -22,11 +24,13 @@ import type { CoPermit, CoSpud, CoUndrilled } from './types';
 
 const AS_OF = '2026-11-06';
 
+let nextApi = 12300001;
+
 function permit(overrides: Partial<CoPermit> = {}): CoPermit {
   return {
     source_key: Math.random().toString(36),
     api_display: '05-123-00001-00',
-    api_8: '12300001',
+    api_8: String(nextApi++),
     operator_name: 'Noble Energy Inc',
     operator_number: '100322',
     well_name: 'Test 1',
@@ -63,7 +67,7 @@ function permit(overrides: Partial<CoPermit> = {}): CoPermit {
 describe('Colorado permit lifecycle', () => {
   it('classifies undrilled, spudded, drilled, expired and existing wellbores', () => {
     expect(lifecycle(permit(), AS_OF)).toBe('not_spudded');
-    expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('spudded');
+    expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('awaiting_report');
     expect(lifecycle(permit({ well_status: 'PR', spud_date: '2026-09-10' }), AS_OF)).toBe('drilled');
     expect(lifecycle(permit({ well_status: 'EP' }), AS_OF)).toBe('expired');
     expect(lifecycle(permit({ permit_expiration_date: '2026-11-01' }), AS_OF)).toBe('expired');
@@ -71,19 +75,35 @@ describe('Colorado permit lifecycle', () => {
     expect(lifecycle(permit({ in_wells_layer: false, undrilled_permit: false }), AS_OF)).toBe('unmatched');
   });
 
-  it('counts wells suspended before planned depth as spudded, not drilled', () => {
-    expect(lifecycle(permit({ well_status: 'SO', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('spudded');
+  it('counts a well as recently spudded for 14 days, counting the check date', () => {
+    const dg = (spud_date: string) => lifecycle(permit({ well_status: 'DG', spud_date, undrilled_permit: false }), AS_OF);
+    expect(dg(AS_OF)).toBe('recent_spud');
+    expect(dg('2026-10-24')).toBe('recent_spud');
+    expect(dg('2026-10-23')).toBe('awaiting_report');
   });
 
-  it('keeps a well with a future spud date under not spudded', () => {
+  it('does not count wells suspended before planned depth as drilled', () => {
+    expect(lifecycle(permit({ well_status: 'SO', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('awaiting_report');
+  });
+
+  it('keeps unconfirmed spud notices under not spudded', () => {
     expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-11-09', undrilled_permit: false }), AS_OF)).toBe('not_spudded');
-    expect(lifecycle(permit({ well_status: 'DG', spud_date: AS_OF, undrilled_permit: false }), AS_OF)).toBe('spudded');
+    expect(lifecycle(permit({ well_status: 'AP', spud_date: '2026-10-01' }), AS_OF)).toBe('not_spudded');
+  });
+
+  it('gives a permit amended after the spud the status of its well, and counts that well once', () => {
+    const well = { api_8: '12311111', well_status: 'WO', spud_date: '2026-05-10' };
+    const rows = withFirstApproval([permit({ ...well, approved_date: '2026-03-19' }), permit({ ...well, approved_date: '2026-05-28' })]);
+    expect(rows.map((row) => lifecycle(row, AS_OF))).toEqual(['drilled', 'drilled']);
+    expect(latestPerWell(rows).map((row) => row.approved_date)).toEqual(['2026-05-28']);
+    expect(summarize(rows, AS_OF)).toMatchObject({ total: 2, wells: 1, medianDaysToSpud: 52 });
   });
 
   it('counts days to spud only forward from approval', () => {
-    expect(approvalToSpudDays(permit({ spud_date: '2026-09-11' }), AS_OF)).toBe(10);
-    expect(approvalToSpudDays(permit({ spud_date: '2026-08-01' }), AS_OF)).toBeNull();
-    expect(approvalToSpudDays(permit({ spud_date: '2026-11-09' }), AS_OF)).toBeNull();
+    const spudded = (spud_date: string) => approvalToSpudDays(permit({ well_status: 'DG', spud_date }), AS_OF);
+    expect(spudded('2026-09-11')).toBe(10);
+    expect(spudded('2026-08-01')).toBeNull();
+    expect(spudded('2026-11-09')).toBeNull();
   });
 });
 
@@ -93,7 +113,9 @@ describe('Colorado parent companies', () => {
     expect(parentCompany('Pdc Energy Inc')).toBe('Chevron');
     expect(parentCompany('Kerr Mcgee Oil & Gas Onshore LP')).toBe('Occidental');
     expect(parentCompany('Highpoint Operating Corporation')).toBe('SM Energy (Civitas)');
-    expect(parentCompany('Tep Rocky Mountain Llc')).toBe('Tep Rocky Mountain LLC');
+    expect(parentCompany('Tep Rocky Mountain Llc')).toBe('TEP Rocky Mountain LLC');
+    expect(parentCompany('Chevron Usa Inc')).toBe('Chevron');
+    expect(operatorDisplayName('Kerr Mcgee Oil & Gas Onshore LP')).toBe('Kerr McGee Oil & Gas Onshore LP');
     expect(operatorDisplayName('Bison Iv Operating LLC')).toBe('Bison IV Operating LLC');
     expect(operatorDisplayName(null)).toBe('Unknown');
   });
@@ -122,7 +144,7 @@ describe('Colorado summaries', () => {
     const weeks = weeklyByLifecycle(rows, AS_OF, '2026-09-01', '2026-09-20');
     expect(weeks.map((week) => week.week)).toEqual(['2026-08-31', '2026-09-07', '2026-09-14']);
     expect(weeks[1].not_spudded).toBe(0);
-    expect(weeks[0].spudded).toBe(1);
+    expect(weeks[0].awaiting_report).toBe(1);
   });
 
   it('folds small categories into Other, listed last', () => {
@@ -174,6 +196,17 @@ describe('Colorado pipeline views', () => {
     undrilled({ api_8: '3', permit_expiration_date: '2026-12-15', operator_name: 'Verdad Resources LLC', permit_type: 'Recomplete' })
   ];
   const filters = defaultCoFilters({ minDate: '2026-09-01', maxDate: '2026-09-30' });
+
+  it('counts pads with a spud in the last 30 days', () => {
+    const pads = [
+      spud({ api_8: '1', location_id: 7, spud_date: '2026-11-01' }),
+      spud({ api_8: '2', location_id: 7, spud_date: '2026-11-02' }),
+      spud({ api_8: '3', location_id: 8, spud_date: '2026-10-08' }),
+      spud({ api_8: '4', location_id: 9, spud_date: '2026-10-07' })
+    ];
+    expect(activePads(pads, AS_OF)).toBe(2);
+    expect(activePads([spud({})], AS_OF)).toBeNull();
+  });
 
   it('puts approvals, spuds and the Friday rig count in Monday weeks', () => {
     const weeks = weeklyActivity(permits, spuds, [{ date: '2026-09-04', colorado: 9 }, { date: '2026-09-11', colorado: 10 }], '2026-09-01', '2026-09-13');

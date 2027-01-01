@@ -1,5 +1,5 @@
 import { trailingYearStart } from '../lib/permitDates';
-import { activitySeries, countBy, daysBetween, median, monthsBetween, quarterOf, stackedCategories, stackedWeeks, weekStart } from '../state/stats';
+import { shiftDays, activitySeries, countBy, daysBetween, median, monthsBetween, quarterOf, stackedCategories, stackedWeeks, weekStart } from '../state/stats';
 import { approvalToSpudDays, lifecycle, LIFECYCLE_LABELS, LIFECYCLES, type Lifecycle } from './lifecycle';
 import { operatorFor, type OperatorView } from './operators';
 import type { CoFilters, CoPermit, CoSpud, CoUndrilled, RigWeek } from './types';
@@ -40,6 +40,24 @@ export function applyCoFilters(rows: CoPermit[], filters: CoFilters, view: Opera
   });
 }
 
+/** One row per well, its newest approval, so a refiled permit does not count the well twice. */
+export function latestPerWell(rows: CoPermit[]) {
+  const latest = new Map<string, CoPermit>();
+  rows.forEach((row) => {
+    const key = row.api_8 || row.source_key;
+    const current = latest.get(key);
+    if (!current || (row.approved_date || '') > (current.approved_date || '')) latest.set(key, row);
+  });
+  return Array.from(latest.values());
+}
+
+/** Well pads (ECMC locations) with a spud in the `days` days ending `asOf`; null until the spuds carry a location. */
+export function activePads(spuds: CoSpud[], asOf: string, days = 30) {
+  if (!asOf || !spuds.some((row) => row.location_id)) return null;
+  const start = shiftDays(asOf, 1 - days);
+  return new Set(spuds.filter((row) => row.spud_date >= start && row.spud_date <= asOf).map((row) => row.location_id || row.api_8)).size;
+}
+
 /** Approvals per week, split by current lifecycle; empty weeks are kept. */
 export function weeklyByLifecycle(rows: CoPermit[], asOf: string, startDate: string, endDate: string) {
   return stackedWeeks(rows, (row) => row.approved_date, (row) => lifecycle(row, asOf), LIFECYCLES, startDate, endDate);
@@ -52,6 +70,7 @@ export function categoryByLifecycle(rows: CoPermit[], asOf: string, key: (row: C
 
 export type CoSummary = {
   total: number;
+  wells: number;
   newWells: number;
   recompletes: number;
   byLifecycle: Record<Lifecycle, number>;
@@ -65,7 +84,8 @@ export function summarize(rows: CoPermit[], asOf: string): CoSummary {
   const byLifecycle = Object.fromEntries(LIFECYCLES.map((key) => [key, 0])) as Record<Lifecycle, number>;
   const lags: number[] = [];
   let expiringWithin90 = 0;
-  rows.forEach((row) => {
+  const wells = latestPerWell(rows);
+  wells.forEach((row) => {
     const stage = lifecycle(row, asOf);
     byLifecycle[stage] += 1;
     const lag = approvalToSpudDays(row, asOf);
@@ -75,6 +95,7 @@ export function summarize(rows: CoPermit[], asOf: string): CoSummary {
   });
   return {
     total: rows.length,
+    wells: wells.length,
     newWells: rows.filter((row) => row.permit_type === 'New Well').length,
     recompletes: rows.filter((row) => row.permit_type === 'Recomplete').length,
     byLifecycle,

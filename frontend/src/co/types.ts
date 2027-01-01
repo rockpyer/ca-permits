@@ -33,6 +33,8 @@ export type CoPermit = {
   in_wells_layer: boolean | null;
   undrilled_permit: boolean | null;
   permit_expiration_date: string | null;
+  /** The well's earliest loaded approval, added on load (withFirstApproval). */
+  first_approved_date?: string | null;
 };
 
 /** A Colorado well spudded since the history start, from ECMC's wells layer. */
@@ -46,6 +48,7 @@ export type CoSpud = {
   field_name: string | null;
   well_status: string | null;
   max_md: number | null;
+  location_id?: number | null;
   latitude: number | null;
   longitude: number | null;
 };

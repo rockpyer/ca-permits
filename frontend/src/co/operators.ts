@@ -12,7 +12,7 @@ const PARENTS: Array<[parent: string, members: string[]]> = [
       'HighPoint Operating Corporation'
     ]
   ],
-  ['Chevron', ['Noble Energy Inc', 'PDC Energy Inc']],
+  ['Chevron', ['Chevron USA Inc', 'Noble Energy Inc', 'PDC Energy Inc']],
   ['Occidental', ['Kerr McGee Oil & Gas Onshore LP', 'Anadarko E&P Onshore LLC']]
 ];
 
@@ -36,8 +36,11 @@ export const PARENT_MEMBERS = PARENTS;
 
 export function operatorDisplayName(value: string | null | undefined) {
   if (!value) return 'Unknown';
-  // ECMC's list title-cases names ("Tep Rocky Mountain LLC"); restore common suffixes.
-  return value.replace(/\b(Llc|Lp|Ii|Iii|Iv|Vi)\b/g, (word) => word.toUpperCase());
+  // ECMC's list title-cases names ("Tep Rocky Mountain LLC"); restore suffixes and acronyms.
+  return value
+    .replace(/\b(Llc|Lp|Ii|Iii|Iv|Vi|Usa|Tep|Qb|Pdc|Gmt|Kp|Bnl|Nsc|Mds|Sg)\b/g, (word) => word.toUpperCase())
+    .replace(/\bE&p\b/g, 'E&P')
+    .replace(/\bMcgee\b/g, 'McGee');
 }
 
 export function parentCompany(value: string | null | undefined) {

@@ -73,7 +73,7 @@ def test_spud_rows_keep_the_window_and_skip_future_dates():
     from ingest_colorado import spud_rows
 
     records = [
-        {"API": "12312345", "Spud_Date": date(2026, 9, 1), "Operat_Num": 100322, "Operator": "NOBLE ENERGY INC", "Field_Name": "DJ HORIZONTAL NIOBRARA"},
+        {"API": "12312345", "Spud_Date": date(2026, 9, 1), "Operat_Num": 100322, "Operator": "NOBLE ENERGY INC", "Field_Name": "DJ HORIZONTAL NIOBRARA", "Loc_ID": 494642},
         {"API": "12312346", "Spud_Date": date(2026, 7, 1), "Operat_Num": 100322, "Operator": "NOBLE ENERGY INC"},
         {"API": "12312347", "Spud_Date": date(2026, 12, 21), "Operat_Num": 100322, "Operator": "NOBLE ENERGY INC"},
         {"API": "10312348", "Spud_Date": date(2026, 10, 1), "Operat_Num": 999, "Operator": "TEP ROCKY MOUNTAIN LLC"},
@@ -82,6 +82,8 @@ def test_spud_rows_keep_the_window_and_skip_future_dates():
     assert [row["api_8"] for row in rows] == ["12312345", "10312348"]
     assert rows[0]["operator_name"] == "Noble Energy Inc"
     assert rows[0]["county"] == "Weld"
+    assert rows[0]["location_id"] == 494642
+    assert rows[1]["location_id"] is None
     assert rows[0]["field_name"] == "DJ Horizontal Niobrara"
     assert rows[1]["operator_name"] == "Tep Rocky Mountain LLC"
     assert rows[1]["county"] == "Rio Blanco"
