@@ -59,10 +59,10 @@ What the draft does:
 - The ingest also writes `data/co/spuds.jsonl` (every Colorado spud since the history start, kept) and `data/co/undrilled.jsonl` (ECMC's current undrilled permits of any approval date, replaced each run). The Baker Hughes parser now also sums Colorado rigs.
 - Page layout, approval → spud → inventory:
   - Summary: approved permits, statewide spuds (and how many are on loaded permits), Colorado rigs, undrilled inventory, permits expiring within 90 days, median days to spud.
-  - Weekly approved permits, spuds, and Colorado rig count.
+  - Weekly or monthly spuds by parent company with the Colorado rig count on the same axis, and approvals by status.
   - Undrilled permits by approval quarter, and by expiration month.
   - Operator scorecard: approvals, spuds, spuds per month, undrilled inventory, months of inventory at that pace.
-  - Map, parent company / county / formation by status, weekly approvals by status, records table with CSV, notes.
+  - Map, parent company / county / formation by status, records table with CSV, notes.
 - Operator, county and permit type filters apply to spuds and inventory too; formation and status apply to permits only. Inventory is today's list and is not date filtered.
 - Days to spud covers only permits approved since 2026-01-01, so it is biased short until more history builds up. ECMC wells stay DG from spud until the completion report, so DG is not a "drilling now" count.
 
@@ -71,16 +71,16 @@ Status groups (`src/co/lifecycle.ts`), from the wells layer:
 | Group | Rule |
 |---|---|
 | Not spudded | No spud date, or one that is only a notice (after the check date, or status still AP); expiration not passed |
-| Spudded in last 14 days | Status DG or SO, spudded in the 14 days ending on the check date |
-| Awaiting completion report | Status DG or SO, spudded earlier |
-| Drilled | Status WO, PR, SI, TA, IJ, AC |
+| Spudded | Confirmed spud, or status DG, SO, WO, PR, SI, TA, IJ, AC |
 | Existing wellbore | Spudded more than 90 days before the well's first loaded approval |
 | Expired or abandoned | Status EP, AL, PA, DA, or expiration date passed without a spud |
 | No well record | Not yet in either layer (new approvals lag a day or two) |
 
 Status charts and the map count each well once, on its newest approval. Approval counts keep every permit.
 
-Why 14 days: compared with the weekly Baker Hughes count through 2026 (median 12 rigs), the median 14-day window held 28 spudded wells and the 30-day window 58. Pads with a spud in the last 30 days followed the rig count best of the windows tried (7 to 45 days): median 10, mean weekly gap 2.9.
+Why there is no "drilling" status: a rig drills a Colorado well in about a week, but ECMC codes the well DG until the completion report, often two to three months after the spud. On Dec 28, 2026 that code covered more than 200 wells against 11 rigs, and a 14-day spud window still held 25. Weekly spuds do line up: through 2026 they averaged 12.5 a week against 11.9 rigs, or 1.1 wells per rig per week. A week's spuds were complete in the first ingest after it ended in every week checked (Nov 2 to Dec 27), give or take one well.
+
+So activity is reported by week, with a month option: the tiles, the spud and approval charts, and the scorecard's two latest-period columns follow one toggle. Weeks run Monday to Sunday, and the week in progress is left out.
 
 First run, 2026-11-06: 202 permits approved 2026-08-10 to 2026-11-05; 199 matched to wells; 150 not spudded, 36 spudded after approval (median 41 days).
 

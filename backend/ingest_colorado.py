@@ -331,7 +331,6 @@ def spud_rows(records: Iterable[dict[str, Any]], start: str, today: str, names: 
                 "well_status": clean(record.get("Facil_Stat")),
                 "well_class": clean(record.get("Well_Class")),
                 "max_md": int(record["Max_MD"]) if isinstance(record.get("Max_MD"), (int, float)) and record["Max_MD"] > 0 else None,
-                "location_id": record.get("Loc_ID") or None,
                 "latitude": record.get("Latitude"),
                 "longitude": record.get("Longitude"),
             }

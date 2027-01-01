@@ -1,3 +1,5 @@
+import { CHART, OPERATOR_SLOTS } from '../lib/palette';
+
 // Draft parent-company table for Colorado operators of record. ECMC keeps permits under
 // the legal entity that filed them, so acquired companies keep appearing. Each mapping
 // below is a known acquisition; review before publishing.
@@ -21,6 +23,10 @@ export const NAMED_PARENT_COLORS: Record<string, string> = {
   Chevron: '#c8102e',
   Occidental: '#0f766e'
 };
+
+// The next largest companies by spuds take the spare hues; everyone else is gray "Other".
+export const SPARE_COMPANY_COLORS = OPERATOR_SLOTS.spares;
+export const OTHER_COMPANY_COLOR = CHART.other;
 
 export function normalizeOperator(value: string | null | undefined) {
   return (value || '')

@@ -7,7 +7,7 @@ type Extra = {
   totalExclude?: string[];
 };
 
-export function CompactChartTooltip({ active, label, payload, showTotal = false, totalExclude = [] }: TooltipProps<ValueType, NameType> & Extra) {
+export function CompactChartTooltip({ active, label, labelFormatter, payload, showTotal = false, totalExclude = [] }: TooltipProps<ValueType, NameType> & Extra) {
   if (!active || !payload?.length) return null;
 
   const rows = payload.filter((item) => {
@@ -27,7 +27,7 @@ export function CompactChartTooltip({ active, label, payload, showTotal = false,
     <div className="max-w-[240px] border border-line bg-ink/95 px-2 py-1.5 text-[11px] leading-tight text-slate-300 shadow-lg shadow-black/20">
       {label !== undefined && (
         <div className="mb-1 flex justify-between gap-3 font-semibold text-slate-100">
-          <span className="truncate">{String(label)}</span>
+          <span className="truncate">{labelFormatter ? labelFormatter(label, payload) : String(label)}</span>
           {total !== null && <span className="tabular-nums">Total {total.toLocaleString()}</span>}
         </div>
       )}

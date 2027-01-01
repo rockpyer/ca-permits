@@ -222,9 +222,10 @@ export function FilterRail({
 }
 
 // `period` names the time span the counts cover (the filter dates); tiles that are a snapshot say "as of" in their note.
-export function SummaryTiles({ tiles, label, period }: { tiles: Array<[string, string, string?]>; label: string; period?: { start: string; end: string } }) {
+export function SummaryTiles({ tiles, label, period, header }: { tiles: Array<[string, string, string?]>; label: string; period?: { start: string; end: string }; header?: ReactNode }) {
   return (
     <section className="grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-3 xl:grid-cols-6" aria-label={label}>
+      {header && <div className="col-span-full bg-panel px-3 py-2 text-xs text-slate-500">{header}</div>}
       {period?.start && period.end && (
         <div className="col-span-full bg-panel px-3 py-1.5 text-xs text-slate-500">
           Counts for <span className="font-semibold text-slate-200">{longDate(period.start)} – {longDate(period.end)}</span>, the date range in Filters. Tiles marked
@@ -498,7 +499,9 @@ export function StackedColumnsPanel({
   xFormat,
   labelFormat,
   height = 240,
-  stageFilter
+  stageFilter,
+  controls,
+  rigs
 }: {
   title: string;
   subtitle?: string;
@@ -509,21 +512,34 @@ export function StackedColumnsPanel({
   labelFormat?: (value: string) => string;
   height?: number;
   stageFilter?: ChartFilter;
+  controls?: ReactNode;
+  /** Label of a rig count line read from each row's `rigs`, drawn on the same axis as the bars. */
+  rigs?: string;
 }) {
   return (
     <Panel title={title} subtitle={subtitle}>
+      {controls && <div className="mb-2">{controls}</div>}
       <div style={{ height: height - 24 }}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
+          <ComposedChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
             <CartesianGrid stroke={CHART.grid} vertical={false} />
             <XAxis dataKey={xKey} tick={{ fill: CHART.axis, fontSize: 10 }} tickFormatter={xFormat} />
             <YAxis allowDecimals={false} tick={{ fill: CHART.axis, fontSize: 10 }} />
-            <Tooltip content={<CompactChartTooltip showTotal />} cursor={{ fill: CHART.cursorFill }} labelFormatter={labelFormat ? (value) => labelFormat(String(value)) : undefined} />
+            <Tooltip content={<CompactChartTooltip showTotal totalExclude={['rigs']} />} cursor={{ fill: CHART.cursorFill }} labelFormatter={labelFormat ? (value) => labelFormat(String(value)) : undefined} />
             {stageBars(data, stages, stageFilter)}
-          </BarChart>
+            {rigs && <Line dataKey="rigs" name={rigs} stroke={RIG_COLOR} strokeWidth={2} dot={false} type="step" connectNulls isAnimationActive={false} />}
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
       <StageLegend stages={stages} filter={stageFilter} data={data} />
+      {rigs && (
+        <p className="mt-1 flex items-center justify-center gap-1.5 text-xs" style={{ color: CHART.label }}>
+          <svg width="20" height="8" aria-hidden="true">
+            <line x1="0" y1="4" x2="20" y2="4" stroke={RIG_COLOR} strokeWidth="2" />
+          </svg>
+          {rigs}
+        </p>
+      )}
     </Panel>
   );
 }

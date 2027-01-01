@@ -48,7 +48,6 @@ export type CoSpud = {
   field_name: string | null;
   well_status: string | null;
   max_md: number | null;
-  location_id?: number | null;
   latitude: number | null;
   longitude: number | null;
 };

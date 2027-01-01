@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { lifecycle, approvalToSpudDays, withFirstApproval } from './lifecycle';
 import { operatorDisplayName, parentCompany } from './operators';
 import {
-  activePads,
   applyCoFilters,
+  approvalsByStatus,
   categoryByLifecycle,
+  companyColors,
   defaultCoFilters,
   expirationsByMonth,
   expiringWithin,
@@ -12,15 +13,15 @@ import {
   filterUndrilled,
   inventoryByApprovalQuarter,
   latestPerWell,
-  monthlyActivity,
   monthsBetween,
   operatorScorecard,
+  spudsByCompany,
+  spudsPerRigWeek,
   summarize,
-  weekStart,
-  weeklyActivity,
-  weeklyByLifecycle
+  weekStart
 } from './summary';
-import type { CoPermit, CoSpud, CoUndrilled } from './types';
+import { latestPeriod, reportPeriod } from '../state/stats';
+import type { CoPermit, CoSpud, CoUndrilled, RigWeek } from './types';
 
 const AS_OF = '2026-11-06';
 
@@ -65,25 +66,21 @@ function permit(overrides: Partial<CoPermit> = {}): CoPermit {
 }
 
 describe('Colorado permit lifecycle', () => {
-  it('classifies undrilled, spudded, drilled, expired and existing wellbores', () => {
+  it('classifies undrilled, spudded, expired and existing wellbores', () => {
     expect(lifecycle(permit(), AS_OF)).toBe('not_spudded');
-    expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('awaiting_report');
-    expect(lifecycle(permit({ well_status: 'PR', spud_date: '2026-09-10' }), AS_OF)).toBe('drilled');
+    expect(lifecycle(permit({ well_status: 'DG', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('spudded');
+    expect(lifecycle(permit({ well_status: 'PR', spud_date: '2026-09-10' }), AS_OF)).toBe('spudded');
     expect(lifecycle(permit({ well_status: 'EP' }), AS_OF)).toBe('expired');
     expect(lifecycle(permit({ permit_expiration_date: '2026-11-01' }), AS_OF)).toBe('expired');
     expect(lifecycle(permit({ well_status: 'PR', spud_date: '1996-08-26' }), AS_OF)).toBe('existing_wellbore');
     expect(lifecycle(permit({ in_wells_layer: false, undrilled_permit: false }), AS_OF)).toBe('unmatched');
   });
 
-  it('counts a well as recently spudded for 14 days, counting the check date', () => {
-    const dg = (spud_date: string) => lifecycle(permit({ well_status: 'DG', spud_date, undrilled_permit: false }), AS_OF);
-    expect(dg(AS_OF)).toBe('recent_spud');
-    expect(dg('2026-10-24')).toBe('recent_spud');
-    expect(dg('2026-10-23')).toBe('awaiting_report');
-  });
-
-  it('does not count wells suspended before planned depth as drilled', () => {
-    expect(lifecycle(permit({ well_status: 'SO', spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('awaiting_report');
+  it('counts a started well as spudded whatever its ECMC code', () => {
+    ['DG', 'SO', 'WO', 'PR'].forEach((well_status) => {
+      expect(lifecycle(permit({ well_status, spud_date: '2026-10-01', undrilled_permit: false }), AS_OF)).toBe('spudded');
+    });
+    expect(lifecycle(permit({ well_status: 'DG', spud_date: null, undrilled_permit: false }), AS_OF)).toBe('spudded');
   });
 
   it('keeps unconfirmed spud notices under not spudded', () => {
@@ -94,7 +91,7 @@ describe('Colorado permit lifecycle', () => {
   it('gives a permit amended after the spud the status of its well, and counts that well once', () => {
     const well = { api_8: '12311111', well_status: 'WO', spud_date: '2026-05-10' };
     const rows = withFirstApproval([permit({ ...well, approved_date: '2026-03-19' }), permit({ ...well, approved_date: '2026-05-28' })]);
-    expect(rows.map((row) => lifecycle(row, AS_OF))).toEqual(['drilled', 'drilled']);
+    expect(rows.map((row) => lifecycle(row, AS_OF))).toEqual(['spudded', 'spudded']);
     expect(latestPerWell(rows).map((row) => row.approved_date)).toEqual(['2026-05-28']);
     expect(summarize(rows, AS_OF)).toMatchObject({ total: 2, wells: 1, medianDaysToSpud: 52 });
   });
@@ -141,10 +138,11 @@ describe('Colorado summaries', () => {
 
   it('buckets weeks from Monday and keeps empty weeks', () => {
     expect(weekStart('2026-09-03')).toBe('2026-08-31');
-    const weeks = weeklyByLifecycle(rows, AS_OF, '2026-09-01', '2026-09-20');
+    const weeks = approvalsByStatus('week', rows, AS_OF, '2026-09-01', '2026-09-20');
     expect(weeks.map((week) => week.week)).toEqual(['2026-08-31', '2026-09-07', '2026-09-14']);
     expect(weeks[1].not_spudded).toBe(0);
-    expect(weeks[0].awaiting_report).toBe(1);
+    expect(weeks[0].spudded).toBe(1);
+    expect(approvalsByStatus('month', rows, AS_OF, '2026-08-15', '2026-10-02').map((row) => row.week)).toEqual(['2026-08', '2026-09', '2026-10']);
   });
 
   it('folds small categories into Other, listed last', () => {
@@ -197,32 +195,49 @@ describe('Colorado pipeline views', () => {
   ];
   const filters = defaultCoFilters({ minDate: '2026-09-01', maxDate: '2026-09-30' });
 
-  it('counts pads with a spud in the last 30 days', () => {
-    const pads = [
-      spud({ api_8: '1', location_id: 7, spud_date: '2026-11-01' }),
-      spud({ api_8: '2', location_id: 7, spud_date: '2026-11-02' }),
-      spud({ api_8: '3', location_id: 8, spud_date: '2026-10-08' }),
-      spud({ api_8: '4', location_id: 9, spud_date: '2026-10-07' })
-    ];
-    expect(activePads(pads, AS_OF)).toBe(2);
-    expect(activePads([spud({})], AS_OF)).toBeNull();
+  const rigWeeks = [{ date: '2026-09-04', colorado: 1 }, { date: '2026-09-11', colorado: 2 }] as RigWeek[];
+
+  it('reports the latest full Monday week, or the month to date', () => {
+    expect(latestPeriod('week', '2026-12-27')).toMatchObject({ start: '2026-12-21', end: '2026-12-27', prevStart: '2026-12-14', prevEnd: '2026-12-20' });
+    expect(latestPeriod('week', '2026-12-30')).toMatchObject({ start: '2026-12-21', end: '2026-12-27' });
+    expect(latestPeriod('month', '2026-12-27')).toMatchObject({ start: '2026-12-01', end: '2026-12-27', prevStart: '2026-11-01', prevEnd: '2026-11-30', partial: true });
+    expect(latestPeriod('month', '2026-12-31').partial).toBe(false);
   });
 
-  it('puts approvals, spuds and the Friday rig count in Monday weeks', () => {
-    const weeks = weeklyActivity(permits, spuds, [{ date: '2026-09-04', colorado: 9 }, { date: '2026-09-11', colorado: 10 }], '2026-09-01', '2026-09-13');
-    expect(weeks).toEqual([
-      { week: '2026-08-31', approvals: 1, spuds: 1, rigs: 9 },
-      { week: '2026-09-07', approvals: 1, spuds: 1, rigs: 10 }
-    ]);
+  it('keeps the reported week inside the filter range', () => {
+    const week = (start: string, end: string) => reportPeriod('week', start, end, '2026-12-28');
+    expect(week('2026-01-01', '2026-12-28')).toMatchObject({ start: '2026-12-21', end: '2026-12-27', whole: true, hasPrior: true });
+    expect(week('2026-06-03', '2026-06-17')).toMatchObject({ start: '2026-06-08', end: '2026-06-14', whole: true, hasPrior: false });
+    expect(week('2026-05-06', '2026-05-07')).toMatchObject({ start: '2026-05-06', end: '2026-05-07', whole: false, hasPrior: false });
+    expect(week('2026-12-28', '2026-12-28')).toMatchObject({ start: '2026-12-28', end: '2026-12-28', whole: false });
   });
 
-  it('rolls approvals and spuds up by month with the average weekly rig count', () => {
-    const months = monthlyActivity(permits, spuds, [{ date: '2026-09-04', colorado: 9 }, { date: '2026-09-11', colorado: 10 }], '2026-08-15', '2026-10-02');
-    expect(months).toEqual([
-      { week: '2026-08', approvals: 0, spuds: 0, rigs: null },
-      { week: '2026-09', approvals: 2, spuds: 2, rigs: 9.5 },
-      { week: '2026-10', approvals: 0, spuds: 0, rigs: null }
+  it('stacks spuds by parent company with the rig count, by week and month', () => {
+    const colors = companyColors(spuds);
+    expect(Array.from(colors.keys())).toEqual(['SM Energy (Civitas)', 'Chevron', 'Occidental', 'Verdad Resources LLC']);
+    const weeks = spudsByCompany('week', spuds, colors, rigWeeks, '2026-09-01', '2026-09-13').rows;
+    expect(weeks).toMatchObject([
+      { week: '2026-08-31', Chevron: 1, rigs: 1 },
+      { week: '2026-09-07', 'Verdad Resources LLC': 1, rigs: 2 }
     ]);
+    expect(spudsByCompany('month', spuds, colors, rigWeeks, '2026-09-01', '2026-09-30').rows).toMatchObject([{ week: '2026-09', Chevron: 1, 'Verdad Resources LLC': 1, rigs: 1.5 }]);
+  });
+
+  it('leaves out spuds after the last full week', () => {
+    const rows = spudsByCompany('week', [...spuds, spud({ spud_date: '2026-09-14' })], companyColors(spuds), rigWeeks, '2026-09-01', '2026-09-13').rows;
+    expect(rows.map((row) => row.Chevron)).toEqual([1, 0]);
+  });
+
+  it('names a single smaller company instead of Other', () => {
+    const small = [spud({ operator_name: 'Small Oil LLC' })];
+    const { stages, rows } = spudsByCompany('week', small, companyColors(spuds), rigWeeks, '2026-09-01', '2026-09-06');
+    expect(stages[stages.length - 1].label).toBe('Small Oil LLC');
+    expect(rows[0].other).toBe(1);
+  });
+
+  it('measures spuds per rig per week', () => {
+    expect(spudsPerRigWeek(spuds, rigWeeks, '2026-09-01', '2026-09-13')).toBeCloseTo(2 / 3);
+    expect(spudsPerRigWeek(spuds, null, '2026-09-01', '2026-09-13')).toBeNull();
   });
 
   it('filters spuds by date, operator and county, and inventory by operator and permit type only', () => {
@@ -235,11 +250,11 @@ describe('Colorado pipeline views', () => {
   it('builds the operator scorecard with months of inventory at the spud pace', () => {
     const months = monthsBetween('2026-09-01', '2026-09-30');
     expect(months).toBeCloseTo(30 / 30.44);
-    const rows = operatorScorecard(permits, spuds, inventory, 'parent', months);
+    const rows = operatorScorecard(permits, spuds, inventory, 'parent', months, latestPeriod('week', '2026-09-13'));
     const chevron = rows.find((row) => row.name === 'Chevron')!;
-    expect(chevron).toMatchObject({ approvals: 1, spuds: 1, inventory: 2 });
+    expect(chevron).toMatchObject({ approvals: 1, spuds: 1, latestSpuds: 0, priorSpuds: 1, inventory: 2 });
     expect(chevron.monthsOfInventory).toBeCloseTo(2 / (1 / months));
-    expect(operatorScorecard([], [], inventory, 'parent', months)[0].monthsOfInventory).toBeNull();
+    expect(operatorScorecard([], [], inventory, 'parent', months, latestPeriod('week', '2026-09-13'))[0].monthsOfInventory).toBeNull();
   });
 
   it('groups inventory by approval quarter and flags passed expirations', () => {

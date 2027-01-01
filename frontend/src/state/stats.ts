@@ -120,15 +120,46 @@ export function stackedCategories<T>(rows: T[], key: (row: T) => string, stageOf
   );
 }
 
-/** Rows per week (Monday start) split by `stageOf`; empty weeks in the range are kept. */
-export function stackedWeeks<T>(rows: T[], dateOf: (row: T) => string | null, stageOf: (row: T) => string, stages: readonly string[], startDate: string, endDate: string) {
+export type Period = 'week' | 'month';
+
+export const periodKey = (iso: string, period: Period) => (period === 'week' ? weekStart(iso) : iso.slice(0, 7));
+
+/**
+ * The latest week (Monday to Sunday) or calendar month to report, and the one before it. Weeks are whole weeks
+ * ending on or before `lastDay`; the month is the one holding `lastDay`, so it can be a month to date.
+ */
+export function latestPeriod(period: Period, lastDay: string) {
+  if (period === 'week') {
+    const start = shiftDays(weekStart(shiftDays(lastDay, 1)), -7);
+    return { start, end: shiftDays(start, 6), prevStart: shiftDays(start, -7), prevEnd: shiftDays(start, -1), partial: false };
+  }
+  const start = `${lastDay.slice(0, 7)}-01`;
+  const prevEnd = shiftDays(start, -1);
+  return { start, end: lastDay, prevStart: `${prevEnd.slice(0, 7)}-01`, prevEnd, partial: shiftDays(lastDay, 1).slice(8) !== '01' };
+}
+
+/**
+ * The latest week or month inside a filter range. It stops at the last complete day before the source was checked.
+ * `whole` is false when the range holds no full week or starts inside the month, so the range itself is reported;
+ * `hasPrior` is false when the period before it is not fully in the range.
+ */
+export function reportPeriod(period: Period, startDate: string, endDate: string, asOf: string) {
+  const lastDay = asOf && endDate >= asOf && startDate < asOf ? shiftDays(asOf, -1) : endDate;
+  const latest = latestPeriod(period, lastDay);
+  if (latest.start < startDate) return { ...latest, start: startDate, end: lastDay, whole: false, hasPrior: false };
+  return { ...latest, whole: true, hasPrior: latest.prevStart >= startDate };
+}
+
+/** Rows per week (Monday start) or calendar month, split by `stageOf`; empty periods in the range are kept. */
+export function stackedPeriods<T>(period: Period, rows: T[], dateOf: (row: T) => string | null, stageOf: (row: T) => string, stages: readonly string[], startDate: string, endDate: string) {
   const empty = (week: string) => Object.fromEntries([['week', week], ...stages.map((stage) => [stage, 0])]) as Record<string, number | string>;
   const weeks = new Map<string, Record<string, number | string>>();
-  if (startDate && endDate) for (let week = weekStart(startDate); week <= endDate; week = shiftDays(week, 7)) weeks.set(week, empty(week));
+  const next = (key: string) => (period === 'week' ? shiftDays(key, 7) : nextMonth(key));
+  if (startDate && endDate) for (let key = periodKey(startDate, period); key <= periodKey(endDate, period); key = next(key)) weeks.set(key, empty(key));
   rows.forEach((row) => {
     const date = dateOf(row);
-    if (!date) return;
-    const week = weekStart(date);
+    if (!date || (startDate && date < startDate) || (endDate && date > endDate)) return;
+    const week = periodKey(date, period);
     const bucket = weeks.get(week) || empty(week);
     const stage = stageOf(row);
     bucket[stage] = ((bucket[stage] as number) || 0) + 1;

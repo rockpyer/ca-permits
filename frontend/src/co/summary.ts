@@ -1,7 +1,7 @@
 import { trailingYearStart } from '../lib/permitDates';
-import { shiftDays, activitySeries, countBy, daysBetween, median, monthsBetween, quarterOf, stackedCategories, stackedWeeks, weekStart } from '../state/stats';
+import { activitySeries, countBy, daysBetween, median, monthsBetween, quarterOf, stackedCategories, stackedPeriods, weekStart, type Period } from '../state/stats';
 import { approvalToSpudDays, lifecycle, LIFECYCLE_LABELS, LIFECYCLES, type Lifecycle } from './lifecycle';
-import { operatorFor, type OperatorView } from './operators';
+import { NAMED_PARENT_COLORS, OTHER_COMPANY_COLOR, SPARE_COMPANY_COLORS, operatorFor, parentCompany, type OperatorView } from './operators';
 import type { CoFilters, CoPermit, CoSpud, CoUndrilled, RigWeek } from './types';
 
 export { countBy, median, monthsBetween, quarterOf, weekStart };
@@ -51,16 +51,9 @@ export function latestPerWell(rows: CoPermit[]) {
   return Array.from(latest.values());
 }
 
-/** Well pads (ECMC locations) with a spud in the `days` days ending `asOf`; null until the spuds carry a location. */
-export function activePads(spuds: CoSpud[], asOf: string, days = 30) {
-  if (!asOf || !spuds.some((row) => row.location_id)) return null;
-  const start = shiftDays(asOf, 1 - days);
-  return new Set(spuds.filter((row) => row.spud_date >= start && row.spud_date <= asOf).map((row) => row.location_id || row.api_8)).size;
-}
-
-/** Approvals per week, split by current lifecycle; empty weeks are kept. */
-export function weeklyByLifecycle(rows: CoPermit[], asOf: string, startDate: string, endDate: string) {
-  return stackedWeeks(rows, (row) => row.approved_date, (row) => lifecycle(row, asOf), LIFECYCLES, startDate, endDate);
+/** Approvals per week or month, split by current status; empty periods are kept. */
+export function approvalsByStatus(period: Period, rows: CoPermit[], asOf: string, startDate: string, endDate: string) {
+  return stackedPeriods(period, rows, (row) => row.approved_date, (row) => lifecycle(row, asOf), LIFECYCLES, startDate, endDate);
 }
 
 /** Top categories with a lifecycle split; the rest fold into "Other". */
@@ -129,20 +122,57 @@ export function filterUndrilled(rows: CoUndrilled[], filters: CoFilters, view: O
 
 const coRigs = (rigWeeks: RigWeek[] | null) => rigWeeks?.map((week) => ({ date: week.date, value: week.colorado })) ?? null;
 
-/** Rig count weeks are published Fridays; each lands in the Monday week that holds it. */
-export function weeklyActivity(permits: CoPermit[], spuds: CoSpud[], rigWeeks: RigWeek[] | null, startDate: string, endDate: string) {
-  return activitySeries('week', { approvals: permits.map((row) => row.approved_date), spuds: spuds.map((row) => row.spud_date) }, coRigs(rigWeeks), startDate, endDate);
+/** Parent companies named in the spud chart: the fixed ones, then the largest others over all loaded spuds, so a filter never repaints them. */
+export function companyColors(allSpuds: CoSpud[]) {
+  const colors = new Map(Object.entries(NAMED_PARENT_COLORS));
+  countBy(allSpuds, (row) => parentCompany(row.operator_name))
+    .filter((item) => !colors.has(item.value))
+    .slice(0, SPARE_COMPANY_COLORS.length)
+    .forEach((item, index) => colors.set(item.value, SPARE_COMPANY_COLORS[index]));
+  return colors;
 }
 
-/** Approvals and spuds per calendar month; rigs are the average of that month's weekly counts. */
-export function monthlyActivity(permits: CoPermit[], spuds: CoSpud[], rigWeeks: RigWeek[] | null, startDate: string, endDate: string) {
-  return activitySeries('month', { approvals: permits.map((row) => row.approved_date), spuds: spuds.map((row) => row.spud_date) }, coRigs(rigWeeks), startDate, endDate);
+/** Spuds per week or month by parent company, with the Colorado rig count (monthly rigs are the average of weekly counts). */
+export function spudsByCompany(period: Period, spuds: CoSpud[], colors: Map<string, string>, rigWeeks: RigWeek[] | null, startDate: string, endDate: string) {
+  const names = Array.from(colors.keys());
+  const others = new Set(spuds.map((row) => parentCompany(row.operator_name)).filter((name) => !colors.has(name)));
+  // A filter that leaves one smaller company shows its name, not "Other".
+  const other = others.size === 1 ? Array.from(others)[0] : 'Other';
+  const totals = countBy(spuds, (row) => parentCompany(row.operator_name));
+  const size = (name: string) => totals.find((item) => item.value === name)?.count ?? 0;
+  const stages = [
+    ...names.sort((a, b) => size(b) - size(a)).map((name) => ({ key: name, label: name, color: colors.get(name)! })),
+    { key: 'other', label: other, color: OTHER_COMPANY_COLOR }
+  ];
+  const keyOf = (row: CoSpud) => (colors.has(parentCompany(row.operator_name)) ? parentCompany(row.operator_name) : 'other');
+  const rigs = new Map(activitySeries(period, {}, coRigs(rigWeeks), startDate, endDate).map((row) => [row.week, row.rigs]));
+  const rows = stackedPeriods(period, spuds, (row) => row.spud_date, keyOf, stages.map((stage) => stage.key), startDate, endDate).map((row) => {
+    const value = rigs.get(String(row.week));
+    return typeof value === 'number' ? { ...row, rigs: value } : row;
+  });
+  return { stages, rows };
 }
+
+/** Statewide wells spudded per rig per week over the range; null without a rig count. */
+export function spudsPerRigWeek(spuds: CoSpud[], rigWeeks: RigWeek[] | null, startDate: string, endDate: string) {
+  const weeks = activitySeries('week', { spuds: spuds.filter((row) => row.spud_date >= startDate && row.spud_date <= endDate).map((row) => row.spud_date) }, coRigs(rigWeeks), startDate, endDate).filter((row) => row.rigs !== null);
+  const rigs = weeks.reduce((sum, row) => sum + (row.rigs ?? 0), 0);
+  return rigs ? weeks.reduce((sum, row) => sum + (row.spuds as number), 0) / rigs : null;
+}
+
+/** Colorado rigs in a period: the count for a week, the average of weekly counts for a month. */
+export function rigsIn(period: Period, rigWeeks: RigWeek[] | null, start: string, end: string) {
+  return activitySeries(period, {}, coRigs(rigWeeks), start, end)[0]?.rigs ?? null;
+}
+
+export const countBetween = (dates: Array<string | null>, start: string, end: string) => dates.filter((date) => date && date >= start && date <= end).length;
 
 export type ScorecardRow = {
   name: string;
   approvals: number;
   spuds: number;
+  latestSpuds: number;
+  priorSpuds: number;
   inventory: number;
   spudsPerMonth: number;
   monthsOfInventory: number | null;
@@ -154,16 +184,22 @@ export function operatorScorecard(
   spuds: CoSpud[],
   undrilled: CoUndrilled[],
   view: OperatorView,
-  months: number
+  months: number,
+  latest: { start: string; end: string; prevStart: string; prevEnd: string }
 ): ScorecardRow[] {
   const rows = new Map<string, ScorecardRow>();
   const row = (operator: string | null) => {
     const name = operatorFor(operator, view);
-    if (!rows.has(name)) rows.set(name, { name, approvals: 0, spuds: 0, inventory: 0, spudsPerMonth: 0, monthsOfInventory: null });
+    if (!rows.has(name)) rows.set(name, { name, approvals: 0, spuds: 0, latestSpuds: 0, priorSpuds: 0, inventory: 0, spudsPerMonth: 0, monthsOfInventory: null });
     return rows.get(name)!;
   };
   permits.forEach((permit) => (row(permit.operator_name).approvals += 1));
-  spuds.forEach((spud) => (row(spud.operator_name).spuds += 1));
+  spuds.forEach((spud) => {
+    const item = row(spud.operator_name);
+    item.spuds += 1;
+    if (spud.spud_date >= latest.start && spud.spud_date <= latest.end) item.latestSpuds += 1;
+    else if (spud.spud_date >= latest.prevStart && spud.spud_date <= latest.prevEnd) item.priorSpuds += 1;
+  });
   undrilled.forEach((item) => (row(item.operator_name).inventory += 1));
   return Array.from(rows.values())
     .map((item) => {

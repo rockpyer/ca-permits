@@ -24,7 +24,7 @@ export const CO_COLUMNS = [
 // permits of any approval date (PERMITS_SHP). Keep in sync with src/co/types.ts.
 export const SPUD_COLUMNS = [
   'api_8', 'spud_date', 'well_name', 'operator_name', 'operator_number', 'county', 'field_name', 'well_status', 'max_md',
-  'location_id', 'latitude', 'longitude'
+  'latitude', 'longitude'
 ];
 export const UNDRILLED_COLUMNS = [
   'api_8', 'approved_date', 'permit_expiration_date', 'permit_type', 'well_name', 'operator_name', 'operator_number',

@@ -22,19 +22,12 @@ export const WELL_STATUS_LABELS: Record<string, string> = {
   DA: 'Dry and abandoned'
 };
 
-export const LIFECYCLES = ['not_spudded', 'recent_spud', 'awaiting_report', 'drilled', 'existing_wellbore', 'expired', 'unmatched'] as const;
+export const LIFECYCLES = ['not_spudded', 'spudded', 'existing_wellbore', 'expired', 'unmatched'] as const;
 export type Lifecycle = (typeof LIFECYCLES)[number];
-
-// How long after its spud a well counts as active. Operators spud a pad in batches, so longer
-// windows run far past the rig count: on Dec 28, 2026 a 14-day window held about 24 wells
-// statewide and a 30-day window about 60, against 11 rigs.
-export const RECENT_SPUD_DAYS = 14;
 
 export const LIFECYCLE_LABELS: Record<Lifecycle, string> = {
   not_spudded: 'Not spudded',
-  recent_spud: `Spudded in last ${RECENT_SPUD_DAYS} days`,
-  awaiting_report: 'Awaiting completion report',
-  drilled: 'Drilled',
+  spudded: 'Spudded',
   existing_wellbore: 'Existing wellbore',
   expired: 'Expired or abandoned',
   unmatched: 'No well record'
@@ -43,15 +36,13 @@ export const LIFECYCLE_LABELS: Record<Lifecycle, string> = {
 // Okabe-Ito hues; gray stays reserved for "no well record".
 export const LIFECYCLE_COLORS: Record<Lifecycle, string> = {
   not_spudded: '#1e3a8a',
-  recent_spud: '#d55e00',
-  awaiting_report: '#e69f00',
-  drilled: '#009e73',
+  spudded: '#009e73',
   existing_wellbore: '#56b4e9',
   expired: '#cc79a7',
   unmatched: '#a3adb8'
 };
 
-const DRILLED = new Set(['WO', 'PR', 'SI', 'TA', 'IJ', 'AC']);
+const STARTED = new Set(['DG', 'SO', 'WO', 'PR', 'SI', 'TA', 'IJ', 'AC']);
 const ENDED = new Set(['EP', 'AL', 'PA', 'DA']);
 // A permit approved this long after the spud is new work on an old well. A shorter gap is an
 // operator amending the permit while the well is being drilled.
@@ -78,9 +69,9 @@ export function isPlannedSpud(row: CoPermit, asOf: string) {
 /**
  * Where a permitted well stands today:
  * - existing_wellbore: the well was spudded long before its first loaded approval (recompletes, sidetracks).
- * - recent_spud: spudded in the last RECENT_SPUD_DAYS days, the nearest the data comes to "drilling now".
- * - awaiting_report: spudded before that. ECMC keeps a well at DG until the operator reports it
- *   drilled, often months later. Includes SO, drilling suspended before planned depth.
+ * - spudded: a confirmed spud, whatever ECMC's status code. Wells are drilled in about a week, but ECMC keeps them
+ *   coded DG ("Drilling") until the completion report, often months later, so the code is not split out.
+ *   Drilling activity comes from weekly spuds and the rig count instead.
  * - expired: ECMC marks the permit expired or the location abandoned, or the permit
  *   point's expiration date has passed without a spud.
  */
@@ -91,12 +82,8 @@ export function lifecycle(row: CoPermit, asOf: string): Lifecycle {
   const spudToApproval = spudded ? daysBetween(row.spud_date, firstApproval(row)) : null;
   if (spudToApproval !== null && spudToApproval > EXISTING_WELL_DAYS) return 'existing_wellbore';
   if (ENDED.has(status)) return 'expired';
-  if (DRILLED.has(status)) return 'drilled';
-  if (spudded) {
-    const age = daysBetween(row.spud_date, asOf);
-    return age !== null && age < RECENT_SPUD_DAYS ? 'recent_spud' : 'awaiting_report';
-  }
-  if (status === 'SO' || (status === 'DG' && !row.spud_date)) return 'awaiting_report';
+  if (STARTED.has(status) && !isPlannedSpud(row, asOf)) return 'spudded';
+  if (spudded) return 'spudded';
   if (row.permit_expiration_date && asOf && row.permit_expiration_date < asOf) return 'expired';
   return 'not_spudded';
 }
