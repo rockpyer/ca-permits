@@ -59,10 +59,10 @@ What the draft does:
 - The ingest also writes `data/co/spuds.jsonl` (every Colorado spud since the history start, kept) and `data/co/undrilled.jsonl` (ECMC's current undrilled permits of any approval date, replaced each run). The Baker Hughes parser now also sums Colorado rigs.
 - Page layout, approval → spud → inventory:
   - Summary: approved permits, statewide spuds (and how many are on loaded permits), Colorado rigs, undrilled inventory, permits expiring within 90 days, median days to spud.
-  - Weekly approved permits, spuds, and Colorado rig count.
+  - Weekly or monthly spuds by parent company with the Colorado rig count on the same axis, and approvals by status.
   - Undrilled permits by approval quarter, and by expiration month.
   - Operator scorecard: approvals, spuds, spuds per month, undrilled inventory, months of inventory at that pace.
-  - Map, parent company / county / formation by status, weekly approvals by status, records table with CSV, notes.
+  - Map, parent company / county / formation by status, records table with CSV, notes.
 - Operator, county and permit type filters apply to spuds and inventory too; formation and status apply to permits only. Inventory is today's list and is not date filtered.
 - Days to spud covers only permits approved since 2026-01-01, so it is biased short until more history builds up. ECMC wells stay DG from spud until the completion report, so DG is not a "drilling now" count.
 
@@ -70,19 +70,24 @@ Status groups (`src/co/lifecycle.ts`), from the wells layer:
 
 | Group | Rule |
 |---|---|
-| Not spudded | No spud date; status AP (or no status) and expiration not passed |
-| Drilling | Status DG, or a spud date with no later status |
-| Drilled | Status WO, PR, SI, TA, IJ, AC, SO |
-| Existing wellbore | Spud date before this approval (recompletes, re-permits) |
+| Not spudded | No spud date, or one that is only a notice (after the check date, or status still AP); expiration not passed |
+| Spudded | Confirmed spud, or status DG, SO, WO, PR, SI, TA, IJ, AC |
+| Existing wellbore | Spudded more than 90 days before the well's first loaded approval |
 | Expired or abandoned | Status EP, AL, PA, DA, or expiration date passed without a spud |
 | No well record | Not yet in either layer (new approvals lag a day or two) |
+
+Status charts and the map count each well once, on its newest approval. Approval counts keep every permit.
+
+Why there is no "drilling" status: a rig drills a Colorado well in about a week, but ECMC codes the well DG until the completion report, often two to three months after the spud. On Dec 28, 2026 that code covered more than 200 wells against 11 rigs, and a 14-day spud window still held 25. Weekly spuds do line up: through 2026 they averaged 12.5 a week against 11.9 rigs, or 1.1 wells per rig per week. A week's spuds were complete in the first ingest after it ended in every week checked (Nov 2 to Dec 27), give or take one well.
+
+So activity is reported by week, with a month option: the tiles, the spud and approval charts, and the scorecard's two latest-period columns follow one toggle. Weeks run Monday to Sunday, and the week in progress is left out.
 
 First run, 2026-11-06: 202 permits approved 2026-08-10 to 2026-11-05; 199 matched to wells; 150 not spudded, 36 spudded after approval (median 41 days).
 
 ### Open items for review
 
 1. **Expiration rules.** Approval-to-expiration ranges from 127 to 1,271 days in the first run. The expiration looks tied to the Form 2A / OGDP approval rather than a fixed Form 2 term. Confirm the rule (ECMC Rule 303 and the OGDP order), and decide how long expired permits stay visible.
-2. **Status code labels** in `WELL_STATUS_LABELS` are working definitions; check them against the COGIS glossary.
+2. **Status code labels**: checked 2026-12-31 against ECMC's [dashboard definitions](https://ecmc.colorado.gov/data-dashboard) and [code list](https://cogcc.state.co.us/documents/about/COGIS_Help/Status_Codes.pdf). DG is "well has spud but is not reported as completed". SO is "drilling/construction ceases before reaching planned depth".
 3. **Parent-company table** (`src/co/operators.ts`): Chevron (Noble, PDC), Occidental (Kerr-McGee, Anadarko), SM Energy (Civitas, Crestone Peak, Extraction, Bonanza Creek, HighPoint). Bison IV, TEP, Verdad, Dunamis and the rest are their own parents for now.
 4. **Name casing.** ECMC's list title-cases names ("Tep", "Qb", "Kp"). Fix with a lookup or use the wells layer's upper-case names.
 5. **Not yet shared with California:** URL filter persistence, the operator color system, field boundaries, rig counts, OGDP pipeline, directional lines, About page, email digest.

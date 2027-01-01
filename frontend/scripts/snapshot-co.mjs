@@ -31,6 +31,10 @@ export const UNDRILLED_COLUMNS = [
   'county', 'field_name', 'proposed_td'
 ];
 
+// A spud date on a well ECMC still lists as permitted or expired is a notice that was never confirmed.
+const UNCONFIRMED = new Set(['AP', 'EP', 'AL']);
+export const confirmedSpuds = (spuds) => spuds.filter((row) => !UNCONFIRMED.has(row.well_status));
+
 function columnar(rows, columns) {
   return { columns, rows: rows.map((row) => columns.map((column) => row[column] ?? null)) };
 }
@@ -74,7 +78,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const permits = await readJsonl('permits.jsonl');
     if (permits.length === 0) throw new Error('data/co/permits.jsonl has 0 rows');
     const runs = await readJsonl('etl_runs.jsonl').catch(() => []);
-    const spuds = await readJsonl('spuds.jsonl').catch(() => []);
+    const spuds = confirmedSpuds(await readJsonl('spuds.jsonl').catch(() => []));
     const undrilled = await readJsonl('undrilled.jsonl').catch(() => []);
     const snapshot = coSnapshot(permits, runs, spuds, undrilled);
     await mkdir(outDir, { recursive: true });

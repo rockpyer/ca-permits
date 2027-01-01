@@ -3,11 +3,10 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { CompactChartTooltip } from '../components/CompactChartTooltip';
 import { MultiSelect } from '../components/MultiSelect';
 import { NewsletterSignup } from '../components/NewsletterSignup';
-import { CHART, WORK_COLORS } from '../lib/palette';
-import { downloadCsv, longDate, shortDate } from '../state/format';
-import { daysBetween, withNames } from '../state/stats';
+import { CHART } from '../lib/palette';
+import { dateRange, downloadCsv, longDate, monthLabel, shortDate } from '../state/format';
+import { daysBetween, reportPeriod, withNames, type Period } from '../state/stats';
 import {
-  ActivityPanel,
   CategoryPanel,
   CsvButton,
   DataTable,
@@ -25,11 +24,14 @@ import {
 import { chartFilter } from '../state/table';
 import type { MapPoint } from '../state/StateMap';
 import { loadCoData, locationUrl, scoutCardUrl } from './data';
-import { LIFECYCLE_COLORS, LIFECYCLE_LABELS, LIFECYCLES, approvalToSpudDays, lifecycle, wellStatusLabel } from './lifecycle';
+import { LIFECYCLE_COLORS, LIFECYCLE_LABELS, LIFECYCLES, approvalToSpudDays, isPlannedSpud, lifecycle, wellStatusLabel } from './lifecycle';
 import { NAMED_PARENT_COLORS, PARENT_MEMBERS, operatorDisplayName, operatorFor, type OperatorView } from './operators';
 import {
   applyCoFilters,
+  approvalsByStatus,
   categoryByLifecycle,
+  companyColors,
+  countBetween,
   countBy,
   defaultCoFilters,
   expirationsByMonth,
@@ -38,12 +40,13 @@ import {
   filterUndrilled,
   formationOf,
   inventoryByApprovalQuarter,
-  monthlyActivity,
+  latestPerWell,
   monthsBetween,
   operatorScorecard,
+  rigsIn,
+  spudsByCompany,
+  spudsPerRigWeek,
   summarize,
-  weeklyActivity,
-  weeklyByLifecycle,
   type ScorecardRow
 } from './summary';
 import type { CoFilters, CoMeta, CoPermit, CoSpud, CoUndrilled, RigWeek } from './types';
@@ -64,6 +67,7 @@ export function CoApp() {
   const [rigWeeks, setRigWeeks] = useState<RigWeek[] | null>(null);
   const [meta, setMeta] = useState<CoMeta | null>(null);
   const [filters, setFilters] = useState<CoFilters>(() => defaultCoFilters({ minDate: '', maxDate: '' }));
+  const [step, setStep] = useState<Period>('week');
   const [view, setView] = useState<OperatorView>('parent');
   const [selected, setSelected] = useState<CoPermit | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,12 +93,45 @@ export function CoApp() {
   const summary = useMemo(() => summarize(filtered, asOf), [filtered, asOf]);
   const filteredSpuds = useMemo(() => filterSpuds(spuds, filters, view), [spuds, filters, view]);
   const filteredUndrilled = useMemo(() => filterUndrilled(undrilled, filters, view), [undrilled, filters, view]);
-  const permitApis = useMemo(() => new Set(rows.map((row) => row.api_8)), [rows]);
   const months = monthsBetween(filters.startDate, filters.endDate);
-  const scorecard = useMemo(() => operatorScorecard(filtered, filteredSpuds, filteredUndrilled, view, months), [filtered, filteredSpuds, filteredUndrilled, view, months]);
+  // Weekly and monthly figures stop at the last complete day the ingest saw, as the weekly email does.
+  const rangeStart = filters.startDate || '2026-01-01';
+  const rangeEnd = filters.endDate || rangeStart;
+  const latest = useMemo(() => reportPeriod(step, rangeStart, rangeEnd, asOf), [step, rangeStart, rangeEnd, asOf]);
+  const scorecard = useMemo(() => operatorScorecard(filtered, filteredSpuds, filteredUndrilled, view, months, latest), [filtered, filteredSpuds, filteredUndrilled, view, months, latest]);
+  const colors = useMemo(() => companyColors(spuds), [spuds]);
+  const byCompany = useMemo(() => spudsByCompany(step, filteredSpuds, colors, rigWeeks, filters.startDate, latest.end), [step, filteredSpuds, colors, rigWeeks, filters.startDate, latest]);
+  const statewide = !filters.operators.length && !filters.counties.length;
+  const pace = useMemo(() => spudsPerRigWeek(spuds, rigWeeks, filters.startDate, reportPeriod('week', rangeStart, rangeEnd, asOf).end), [spuds, rigWeeks, filters.startDate, rangeStart, rangeEnd, asOf]);
   const operatorNames = useMemo(() => [...spuds, ...undrilled].map((row) => operatorFor(row.operator_name, view)), [spuds, undrilled, view]);
-  const points = useMemo(() => mapPoints(filtered, asOf), [filtered, asOf]);
+  // Status charts and the map count each well once; approval counts keep every permit.
+  const wells = useMemo(() => latestPerWell(filtered), [filtered]);
+  const points = useMemo(() => mapPoints(wells, asOf), [wells, asOf]);
+  // Leave out statuses that no loaded permit has.
+  const stages = useMemo(() => {
+    const present = new Set<string>(rows.map((row) => lifecycle(row, asOf)));
+    return STAGES.filter((stage) => present.has(stage.key));
+  }, [rows, asOf]);
   const historyStart = meta?.historyStart || meta?.dateBounds.minDate || '';
+  // Chart titles carry the period they cover: the filter dates, or the check date for today's inventory.
+  const period = dateRange(filters.startDate, filters.endDate);
+  const during = period ? `, ${period}` : '';
+  const stepPeriod = filters.startDate ? `, ${dateRange(filters.startDate, latest.end)}` : '';
+  const Step = step === 'week' ? 'Weekly' : 'Monthly';
+  const stepNote = step === 'week' ? `Weeks start Monday${latest.whole ? '; a week still in progress is left out' : ''}.` : latest.partial ? `${monthLabel(latest.end.slice(0, 7), true)} runs through ${shortDate(latest.end)}.` : '';
+  const stepAxis = { xKey: 'week', xFormat: (value: string) => (step === 'week' ? shortDate(value) : monthLabel(value)), labelFormat: (value: string) => (step === 'week' ? `Week of ${longDate(value)}` : monthLabel(value, true)) };
+  const stepToggle = (
+    <SegmentedToggle
+      label="Report by week or month"
+      value={step}
+      onChange={setStep}
+      options={[
+        ['week', 'Weekly'],
+        ['month', 'Monthly']
+      ]}
+    />
+  );
+  const current = asOf ? `, as of ${longDate(asOf)}` : '';
   // Clicking a status, operator, county or formation in a chart toggles that page filter.
   const byStatus = chartFilter(filters, setFilters, 'lifecycles');
   const byOperator = chartFilter(filters, setFilters, 'operators');
@@ -118,43 +155,51 @@ export function CoApp() {
       ]}
       drawer={selected && <CoDrawer row={selected} asOf={asOf} onClose={() => setSelected(null)} />}
     >
-      <PipelineStrip period={{ start: filters.startDate, end: filters.endDate }} summary={summary} spuds={filteredSpuds} permitApis={permitApis} undrilled={filteredUndrilled} asOf={asOf} historyStart={historyStart} rigWeeks={rigWeeks} />
-      <ActivityPanel
-        title={(label) => `${label} approved permits, spuds, and Colorado rig count`}
-        subtitle={(period) =>
-          `Approvals are Form 2 permits; spuds are every Colorado well spudded in the ${period}. The latest ${period}s fill in as operators report spuds.${period === 'month' ? ' Monthly rigs are the average of weekly counts.' : ''}`
-        }
-        bars={[
-          { key: 'approvals', label: 'Approved permits', color: WORK_COLORS.existing },
-          { key: 'spuds', label: 'Spuds', color: LIFECYCLE_COLORS.drilling }
-        ]}
-        data={(period) =>
-          period === 'week'
-            ? weeklyActivity(filtered, filteredSpuds, rigWeeks, filters.startDate, filters.endDate)
-            : monthlyActivity(filtered, filteredSpuds, rigWeeks, filters.startDate, filters.endDate)
-        }
-        rigLabel="Colorado rigs"
-        hasRigs={Boolean(rigWeeks)}
+      <PipelineStrip step={step} toggle={stepToggle} latest={latest} range={period} permits={filtered} summary={summary} spuds={filteredSpuds} undrilled={filteredUndrilled} asOf={asOf} historyStart={historyStart} rigWeeks={rigWeeks} />
+      <StackedColumnsPanel
+        title={`${Step} spuds by parent company and Colorado rig count${stepPeriod}`}
+        subtitle={[
+          stepNote,
+          statewide ? pace !== null && `Statewide, operators spudded ${(step === 'week' ? pace : (pace * 30.44) / 7).toFixed(1)} wells per rig per ${step} in this range.` : 'The rig count is statewide.',
+          step === 'month' && 'Monthly rigs are the average of weekly counts.'
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        controls={stepToggle}
+        data={byCompany.rows}
+        stages={byCompany.stages}
+        rigs={rigWeeks ? 'Colorado rigs, Baker Hughes' : undefined}
+        height={300}
+        {...stepAxis}
+      />
+      <StackedColumnsPanel
+        title={`${Step} approved Form 2 permits by current status${stepPeriod}`}
+        subtitle={`${stepNote} Status is today's, so older permits show more spudded wells. Counts every approval.`.trim()}
+        controls={stepToggle}
+        data={approvalsByStatus(step, filtered, asOf, filters.startDate, latest.end)}
+        stages={stages}
+        stageFilter={byStatus}
+        {...stepAxis}
       />
       <section className="grid grid-cols-1 gap-3 xl:grid-cols-2" aria-label="Map and operators">
         <Suspense fallback={<div className="h-[400px] border border-line bg-panel sm:h-[490px]" aria-label="Loading map" />}>
           <StateMap
-            title="Approved permit locations by status"
-            subtitle="Surface locations. Color shows where each permit stands in the wells layer today."
+            title={`Permitted well locations by status${during}`}
+            subtitle={`Surface locations of wells permitted in the period, colored by status${current}.`}
             ariaLabel="Map of approved Colorado permits"
             bounds={COLORADO_BOUNDS}
             points={points}
-            legend={STAGES}
+            legend={stages}
             legendFilter={byStatus}
             selectedKey={selected?.source_key ?? null}
             onSelect={(key) => setSelected(filtered.find((row) => row.source_key === key) ?? null)}
           />
         </Suspense>
         <CategoryPanel
-          title={`Approved permits by ${view === 'parent' ? 'parent company' : 'operator'} and status`}
-          subtitle={view === 'parent' ? 'Operators of record roll up to their current parent (draft table, see notes).' : 'ECMC operator of record.'}
-          data={categoryByLifecycle(filtered, asOf, (row) => operatorFor(row.operator_name, view), 10)}
-          stages={STAGES}
+          title={`Permitted wells by ${view === 'parent' ? 'parent company' : 'operator'} and status${during}`}
+          subtitle={`Each well counts once. ${view === 'parent' ? 'Operators roll up to their current parent (draft table, see notes).' : 'ECMC operator of record.'}`}
+          data={categoryByLifecycle(wells, asOf, (row) => operatorFor(row.operator_name, view), 10)}
+          stages={stages}
           nameColor={(name) => NAMED_PARENT_COLORS[name]}
           stageFilter={byStatus}
           nameFilter={byOperator}
@@ -162,7 +207,7 @@ export function CoApp() {
       </section>
       <section className="grid grid-cols-1 gap-3 xl:grid-cols-2" aria-label="Undrilled inventory">
         <StackedColumnsPanel
-          title="Undrilled permits by approval quarter"
+          title={`Undrilled permits by approval quarter${current}`}
           subtitle="Every approved permit ECMC lists as not yet drilled, by when it was approved."
           data={inventoryByApprovalQuarter(filteredUndrilled, asOf)}
           xKey="quarter"
@@ -174,33 +219,23 @@ export function CoApp() {
         />
         <ExpirationPanel rows={filteredUndrilled} asOf={asOf} />
       </section>
-      <ScorecardPanel rows={scorecard} view={view} months={months} />
+      <ScorecardPanel rows={scorecard} view={view} months={months} period={period} step={step} latest={latest} />
       <section className="grid grid-cols-1 gap-3 xl:grid-cols-2" aria-label="Counties and formations">
         <CategoryPanel
-          title="Approved permits by county and status"
-          data={categoryByLifecycle(filtered, asOf, (row) => row.county || 'Unknown', 8)}
-          stages={STAGES}
+          title={`Permitted wells by county and status${during}`}
+          data={categoryByLifecycle(wells, asOf, (row) => row.county || 'Unknown', 8)}
+          stages={stages}
           stageFilter={byStatus}
           nameFilter={chartFilter(filters, setFilters, 'counties')}
         />
         <CategoryPanel
-          title="Approved permits by objective formation and status"
-          data={categoryByLifecycle(filtered, asOf, formationOf, 8)}
-          stages={STAGES}
+          title={`Permitted wells by objective formation and status${during}`}
+          data={categoryByLifecycle(wells, asOf, formationOf, 8)}
+          stages={stages}
           stageFilter={byStatus}
           nameFilter={chartFilter(filters, setFilters, 'formations')}
         />
       </section>
-      <StackedColumnsPanel
-        title="Weekly approved Form 2 permits by current status"
-        subtitle="Weeks start Monday. Status is today's, so older weeks show more drilling."
-        data={weeklyByLifecycle(filtered, asOf, filters.startDate, filters.endDate)}
-        stages={STAGES}
-        stageFilter={byStatus}
-        xKey="week"
-        xFormat={shortDate}
-        labelFormat={(value) => `Week of ${longDate(value)}`}
-      />
       <Panel title="Permit records" subtitle="Newest approval first. Select a row for detail and ECMC links.">
         <CsvButton onClick={() => exportCsv(filtered, asOf)} />
         <DataTable rows={filtered} columns={tableColumns(asOf)} rowKey={(row) => row.source_key} selectedKey={selected?.source_key} onSelect={setSelected} />
@@ -281,55 +316,92 @@ function CoFilterRail({
   );
 }
 
+type LatestPeriod = ReturnType<typeof reportPeriod>;
+
 function PipelineStrip({
-  period,
+  step,
+  toggle,
+  latest,
+  range,
+  permits,
   summary,
   spuds,
-  permitApis,
   undrilled,
   asOf,
   historyStart,
   rigWeeks
 }: {
-  period: { start: string; end: string };
+  step: Period;
+  toggle: ReactNode;
+  latest: LatestPeriod;
+  range: string;
+  permits: CoPermit[];
   summary: ReturnType<typeof summarize>;
   spuds: CoSpud[];
-  permitApis: Set<string | null>;
   undrilled: CoUndrilled[];
   asOf: string;
   historyStart: string;
   rigWeeks: RigWeek[] | null;
 }) {
-  const matched = spuds.filter((row) => permitApis.has(row.api_8)).length;
-  const rigs = rigWeeks?.filter((week) => typeof week.colorado === 'number') ?? [];
-  const latestRig = rigs[rigs.length - 1];
+  const approvals = permits.map((row) => row.approved_date);
+  const spudDates = spuds.map((row) => row.spud_date);
+  const rigs = rigsIn(step, rigWeeks, latest.start, latest.end);
+  const priorRigs = rigsIn(step, rigWeeks, latest.prevStart, latest.prevEnd);
   const pastExpiration = undrilled.filter((row) => row.permit_expiration_date && row.permit_expiration_date < asOf).length;
-  const since = historyStart ? shortDate(historyStart) : 'the history start';
+  const prior = step === 'week' ? 'Prior week' : monthLabel(latest.prevStart.slice(0, 7), true);
+  const counts = (dates: Array<string | null>) => `${latest.hasPrior ? `${prior}: ${countBetween(dates, latest.prevStart, latest.prevEnd)}. ` : ''}Full range: ${dates.length.toLocaleString()}`;
   return (
     <SummaryTiles
       label="Permit and drilling summary"
-      period={period}
+      header={
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {toggle}
+          <span>
+            {!latest.whole ? 'Selected dates' : step === 'week' ? 'Latest full week' : latest.partial ? 'Month to date' : 'Latest month'}:{' '}
+            <span className="font-semibold text-slate-200">{dateRange(latest.start, latest.end)}</span>. Full range: {range}.
+          </span>
+        </div>
+      }
       tiles={[
-        ['Approved permits', summary.total.toLocaleString(), `${summary.newWells} New Well, ${summary.recompletes} Recomplete`],
-        ['Spuds', spuds.length.toLocaleString(), `Statewide in the date range; ${matched} on permits approved since ${since}`],
-        ['Colorado rigs', latestRig ? String(latestRig.colorado) : '–', latestRig ? `As of week of ${shortDate(latestRig.date)} (Baker Hughes)` : 'Rig count unavailable'],
+        ['Approved permits', countBetween(approvals, latest.start, latest.end).toLocaleString(), counts(approvals)],
+        ['Spuds', countBetween(spudDates, latest.start, latest.end).toLocaleString(), counts(spudDates)],
+        ['Colorado rigs', rigs === null ? '–' : String(rigs), rigs === null ? 'Rig count unavailable' : `${latest.hasPrior ? `${prior}: ${priorRigs ?? '–'}. ` : ''}Baker Hughes${step === 'month' ? ', average of weeks' : ''}`],
         ['Undrilled inventory', undrilled.length.toLocaleString(), pastExpiration ? `As of ${shortDate(asOf)}, any approval date; ${pastExpiration} past expiration` : `As of ${shortDate(asOf)}, any approval date`],
         ['Expiring within 90 days', expiringWithin(undrilled, asOf, 90).toLocaleString(), `Undrilled permits, as of ${shortDate(asOf)}`],
-        ['Median days to spud', summary.medianDaysToSpud === null ? '–' : String(summary.medianDaysToSpud), `Permits approved since ${since}`]
+        ['Median days to spud', summary.medianDaysToSpud === null ? '–' : String(summary.medianDaysToSpud), `Permits approved since ${historyStart ? shortDate(historyStart) : 'the history start'}`]
       ]}
     />
   );
 }
 
-function ScorecardPanel({ rows, view, months }: { rows: ScorecardRow[]; view: OperatorView; months: number }) {
+function ScorecardPanel({
+  rows,
+  view,
+  months,
+  period,
+  step,
+  latest
+}: {
+  rows: ScorecardRow[];
+  view: OperatorView;
+  months: number;
+  period: string;
+  step: Period;
+  latest: LatestPeriod;
+}) {
+  const span = (start: string, end: string) => (step === 'week' || (latest.partial && start === latest.start) ? `${shortDate(start)} – ${start.slice(0, 7) === end.slice(0, 7) ? Number(end.slice(8)) : shortDate(end)}` : monthLabel(start.slice(0, 7)));
   const columns: Column<ScorecardRow>[] = [
     { label: view === 'parent' ? 'Parent company' : 'Operator', value: (row) => row.name, color: (row) => NAMED_PARENT_COLORS[row.name] },
     { label: 'Approved', value: (row) => row.approvals || '–', sortValue: (row) => row.approvals, numeric: true },
-    { label: 'Spuds', value: (row) => row.spuds || '–', sortValue: (row) => row.spuds, numeric: true },
+    { label: `Spuds, ${span(latest.start, latest.end)}`, value: (row) => row.latestSpuds || '–', sortValue: (row) => row.latestSpuds, numeric: true },
+    ...(latest.hasPrior
+      ? [{ label: `Spuds, ${span(latest.prevStart, latest.prevEnd)}`, value: (row: ScorecardRow) => row.priorSpuds || '–', sortValue: (row: ScorecardRow) => row.priorSpuds, numeric: true }]
+      : []),
+    { label: 'Spuds, all', value: (row) => row.spuds || '–', sortValue: (row) => row.spuds, numeric: true },
     { label: 'Spuds / month', value: (row) => (row.spuds ? row.spudsPerMonth.toFixed(1) : '–'), sortValue: (row) => row.spudsPerMonth, numeric: true },
-    { label: 'Undrilled inventory', value: (row) => row.inventory || '–', sortValue: (row) => row.inventory, numeric: true },
+    { label: 'Undrilled', value: (row) => row.inventory || '–', sortValue: (row) => row.inventory, numeric: true },
     {
-      label: 'Months of inventory',
+      label: 'Months left',
       value: (row) => (row.monthsOfInventory === null ? (row.inventory ? 'No spuds' : '–') : row.monthsOfInventory.toFixed(1)),
       sortValue: (row) => row.monthsOfInventory,
       numeric: true
@@ -337,8 +409,8 @@ function ScorecardPanel({ rows, view, months }: { rows: ScorecardRow[]; view: Op
   ];
   return (
     <Panel
-      title={`${view === 'parent' ? 'Parent company' : 'Operator'} permits, spuds, and undrilled inventory`}
-      subtitle={`Approvals and spuds in the date range (${months.toFixed(1)} months). Inventory is today's undrilled permits. Months of inventory = inventory ÷ spuds per month in the range.`}
+      title={`${view === 'parent' ? 'Parent company' : 'Operator'} permits, spuds, and undrilled inventory${period ? `, ${period}` : ''}`}
+      subtitle={`Approvals and spuds in the date range (${months.toFixed(1)} months). Undrilled is today's permit inventory. Months left = undrilled ÷ spuds per month in the range.`}
     >
       <DataTable rows={rows} columns={columns} rowKey={(row) => row.name} initial={12} step={1000} />
     </Panel>
@@ -352,7 +424,7 @@ function ExpirationPanel({ rows, asOf }: { rows: CoUndrilled[]; asOf: string }) 
   const longest = lifetimes.length ? Math.max(...lifetimes) : null;
   return (
     <Panel
-      title="Undrilled permits by expiration month"
+      title={`Undrilled permits by expiration month${asOf ? `, as of ${longDate(asOf)}` : ''}`}
       subtitle={
         shortest === null
           ? 'No undrilled permits with an expiration date in the current filter.'
@@ -417,7 +489,7 @@ function exportCsv(rows: CoPermit[], asOf: string) {
 function CoDrawer({ row, asOf, onClose }: { row: CoPermit; asOf: string; onClose: () => void }) {
   const scout = scoutCardUrl(row);
   const location = locationUrl(row);
-  const lag = approvalToSpudDays(row);
+  const lag = approvalToSpudDays(row, asOf);
   const sections: Array<[string, Array<[string, ReactNode]>]> = [
     [
       'Permit',
@@ -447,8 +519,8 @@ function CoDrawer({ row, asOf, onClose }: { row: CoPermit; asOf: string; onClose
         ['Status', LIFECYCLE_LABELS[lifecycle(row, asOf)]],
         ['ECMC status', wellStatusLabel(row.well_status)],
         ['Status date', row.well_status_date],
-        ['Spud', row.spud_date],
-        ['Days approval to spud', lag ?? null],
+        [isPlannedSpud(row, asOf) ? 'Planned spud' : 'Spud', row.spud_date],
+        ['Days first approval to spud', lag ?? null],
         ['Measured depth', row.max_md?.toLocaleString()],
         ['True vertical depth', row.max_tvd?.toLocaleString()],
         ['Current operator', row.current_operator]
@@ -479,7 +551,17 @@ function Notes({ meta }: { meta: CoMeta | null }) {
             permits approved since the history start, so it leaves out slower permits until more history builds up. Rig counts are Baker Hughes weekly oil and gas
             rigs for Colorado.
           </p>
-          <p>&ldquo;Existing wellbore&rdquo; means the well was spudded before this approval, as with recompletes and re-permits. These are left out of days-to-spud.</p>
+          <p>
+            &ldquo;{LIFECYCLE_LABELS.spudded}&rdquo; means ECMC lists the well as started, whether or not it is finished. ECMC keeps a well{' '}
+            <ExternalAnchor href="https://ecmc.colorado.gov/data-dashboard">coded &ldquo;Drilling&rdquo; (DG)</ExternalAnchor> until the operator files a completion
+            report, often two to three months after the spud, so that code is not used as a count of wells drilling now. Weekly spuds and the rig count show current
+            activity. One rig can spud several wells on a pad within days, so a single week can run above the rig count.
+          </p>
+          <p>
+            A spud date after the day ECMC was checked, or on a well ECMC still lists as permitted, is a notice. Those wells stay under &ldquo;Not spudded&rdquo; and out of
+            the spud counts.
+          </p>
+          <p>&ldquo;Existing wellbore&rdquo; means the well was spudded more than 90 days before its first approval here, as with recompletes and sidetracks.</p>
         </div>
         <div className="space-y-2">
           <p>Draft parent-company table:</p>

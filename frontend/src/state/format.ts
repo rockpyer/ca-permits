@@ -6,6 +6,12 @@ export function shortDate(iso: string) {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+/** 'Jan 1 – Dec 28, 2026', or both years when they differ. */
+export function dateRange(start: string, end: string) {
+  if (!start || !end) return '';
+  return `${start.slice(0, 4) === end.slice(0, 4) ? shortDate(start) : longDate(start)} – ${longDate(end)}`;
+}
+
 export function monthLabel(month: string, long = false) {
   return new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-US', { month: long ? 'long' : 'short', year: long ? 'numeric' : '2-digit', timeZone: 'UTC' });
 }

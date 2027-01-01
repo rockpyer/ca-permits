@@ -1,4 +1,5 @@
 import { columnar as loadColumnar } from '../state/format';
+import { withFirstApproval } from './lifecycle';
 import type { CoMeta, CoPermit, CoSpud, CoUndrilled, RigWeek } from './types';
 
 export const SCOUT_CARD_URL = 'https://ecmc.state.co.us/cogisdb/Facility/FacilityDetail';
@@ -28,7 +29,7 @@ export async function loadCoData(): Promise<CoData> {
       .catch(() => null)
   ]);
   const rigWeeks = rigs?.weeks.some((week) => typeof week.colorado === 'number') ? rigs.weeks : null;
-  return { permits, spuds, undrilled, rigWeeks, meta };
+  return { permits: withFirstApproval(permits), spuds, undrilled, rigWeeks, meta };
 }
 
 function columnar<T>(url: string) {

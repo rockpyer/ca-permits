@@ -1,3 +1,5 @@
+import { CHART, OPERATOR_SLOTS } from '../lib/palette';
+
 // Draft parent-company table for Colorado operators of record. ECMC keeps permits under
 // the legal entity that filed them, so acquired companies keep appearing. Each mapping
 // below is a known acquisition; review before publishing.
@@ -12,7 +14,7 @@ const PARENTS: Array<[parent: string, members: string[]]> = [
       'HighPoint Operating Corporation'
     ]
   ],
-  ['Chevron', ['Noble Energy Inc', 'PDC Energy Inc']],
+  ['Chevron', ['Chevron USA Inc', 'Noble Energy Inc', 'PDC Energy Inc']],
   ['Occidental', ['Kerr McGee Oil & Gas Onshore LP', 'Anadarko E&P Onshore LLC']]
 ];
 
@@ -21,6 +23,10 @@ export const NAMED_PARENT_COLORS: Record<string, string> = {
   Chevron: '#c8102e',
   Occidental: '#0f766e'
 };
+
+// The next largest companies by spuds take the spare hues; everyone else is gray "Other".
+export const SPARE_COMPANY_COLORS = OPERATOR_SLOTS.spares;
+export const OTHER_COMPANY_COLOR = CHART.other;
 
 export function normalizeOperator(value: string | null | undefined) {
   return (value || '')
@@ -36,8 +42,11 @@ export const PARENT_MEMBERS = PARENTS;
 
 export function operatorDisplayName(value: string | null | undefined) {
   if (!value) return 'Unknown';
-  // ECMC's list title-cases names ("Tep Rocky Mountain LLC"); restore common suffixes.
-  return value.replace(/\b(Llc|Lp|Ii|Iii|Iv|Vi)\b/g, (word) => word.toUpperCase());
+  // ECMC's list title-cases names ("Tep Rocky Mountain LLC"); restore suffixes and acronyms.
+  return value
+    .replace(/\b(Llc|Lp|Ii|Iii|Iv|Vi|Usa|Tep|Qb|Pdc|Gmt|Kp|Bnl|Nsc|Mds|Sg)\b/g, (word) => word.toUpperCase())
+    .replace(/\bE&p\b/g, 'E&P')
+    .replace(/\bMcgee\b/g, 'McGee');
 }
 
 export function parentCompany(value: string | null | undefined) {

@@ -92,7 +92,7 @@ describe('filters', () => {
     const aera = { ...baseRow, operator_name: 'Aera Energy LLC' };
     const berry = { ...baseRow, source_key: '2', operator_name: 'Berry Petroleum Company, LLC' };
     const other = { ...baseRow, source_key: '3', operator_name: 'Chevron U.S.A. Inc.' };
-    const filters = { ...defaultFilters(), startDate: '2026-01-01', endDate: '2026-12-31', operators: ['California Resources Corp.'] };
+    const filters = { ...defaultFilters(), operators: ['California Resources Corp.'] };
 
     expect(applyFilters([aera, berry, other], filters)).toEqual([aera, berry]);
     expect(facetOptions([aera, berry, other], { ...filters, operators: [] }, 'operators', 'parent')).toEqual([
